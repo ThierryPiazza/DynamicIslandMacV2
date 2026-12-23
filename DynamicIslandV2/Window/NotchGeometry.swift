@@ -36,43 +36,28 @@ struct NotchGeometry {
         }
     }
 
-    /// Rispetta lo schermo scelto dall'utente nelle impostazioni (preferredDisplayID);
-    /// se è 0 (automatico) o il display scelto non è più collegato, fallback su detectOnMain.
+    /// Le larghezze sono in punti del desktop, già orientati e scalati da macOS.
+    /// A parità di larghezza resta il primo in ordine di sistema (principale per primo).
+    static func preferredIndex(in displays: [(id: Int?, width: CGFloat)], preferredID: Int) -> Int? {
+        if preferredID != 0, let index = displays.firstIndex(where: { $0.id == preferredID }) {
+            return index
+        }
+        return displays.indices.max { displays[$0].width < displays[$1].width }
+    }
+
+    static func preferredScreen(in screens: [NSScreen], preferredID: Int) -> NSScreen? {
+        let displays = screens.map { (id: $0.islandDisplayID, width: $0.frame.width) }
+        return preferredIndex(in: displays, preferredID: preferredID).map { screens[$0] }
+    }
+
     static func detectPreferred() -> NotchGeometry? {
-        let pref = ModuleSettings.shared.preferredDisplayID
-        if pref != 0, let screen = screenWithID(CGDirectDisplayID(pref)) {
-            return detect(on: screen)
-        }
-        return detectOnMain()
+        preferredScreen(in: NSScreen.screens, preferredID: ModuleSettings.shared.preferredDisplayID)
+            .map { detect(on: $0) }
     }
+}
 
-    static func screenWithID(_ id: CGDirectDisplayID) -> NSScreen? {
-        NSScreen.screens.first {
-            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == id
-        }
+extension NSScreen {
+    var islandDisplayID: Int? {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.intValue
     }
-
-    /// Cerca prima il display integrato con notch fisico; se non trovato usa lo schermo principale.
-    /// Questo garantisce che su Mac con notch il panel vada sempre sullo schermo interno,
-    /// indipendentemente da quale sia impostato come "main" (es. monitor esterno primario).
-    static func detectOnMain() -> NotchGeometry? {
-        if let builtIn = builtInNotchedScreen() {
-            return detect(on: builtIn)
-        }
-        guard let screen = NSScreen.main else { return nil }
-        return detect(on: screen)
-    }
-
-    /// Restituisce lo schermo integrato con notch fisico, se presente.
-    static func builtInNotchedScreen() -> NSScreen? {
-        NSScreen.screens.first { screen in
-            guard screen.safeAreaInsets.top > 0 else { return false }
-            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
-                    as? CGDirectDisplayID else { return false }
-            return CGDisplayIsBuiltin(id) != 0
-        }
-    }
-
-    /// true se nessun display collegato è uno schermo integrato con notch fisico.
-    static var noBuiltInNotch: Bool { builtInNotchedScreen() == nil }
 }

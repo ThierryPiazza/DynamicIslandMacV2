@@ -50,6 +50,8 @@ struct ZenBridgeChecks {
         try send(track)
         var info = NowPlayingInfo(zen: received!)
         precondition(info.hasPlaybackTimeline && info.artwork != nil)
+        precondition(info.artworkURL == track.artworkURL)
+        precondition(NowPlayingInfo(zen: received!, previous: info).artwork === info.artwork)
         precondition(abs(info.liveElapsed(at: info.lastFetchDate.addingTimeInterval(2)) - 3) < 0.01)
         track.elapsed = 60; track.sequence += 1; track.sampledAt = Date().timeIntervalSince1970
         try send(track); info = NowPlayingInfo(zen: received!)
@@ -65,6 +67,29 @@ struct ZenBridgeChecks {
         track.sequence += 1
         try send(track); info = NowPlayingInfo(zen: received!)
         precondition(!info.hasPlaybackTimeline && info.artwork == nil && info.artworkIsAuthoritative, "Live/missing cover retained old data")
+        track.identity = "document|youtube-a"
+        track.pageURL = "https://www.youtube.com/watch?v=aaaaaaaaaaa&list=test"
+        track.artworkURL = "https://i.ytimg.com/vi/aaaaaaaaaaa/hqdefault.jpg"
+        track.artworkDataBase64 = artwork
+        track.sequence += 1
+        try send(track); info = NowPlayingInfo(zen: received!)
+        precondition(info.artwork != nil && info.artworkIsAuthoritative)
+        track.identity = "document|youtube-a|new-blob"
+        track.artworkURL = ""; track.artworkDataBase64 = ""
+        track.sequence += 1
+        try send(track)
+        let reload = NowPlayingInfo(zen: received!, previous: info)
+        precondition(reload.artwork === info.artwork, "Same video lost image on reload")
+        track.identity = "document|youtube-b"
+        track.pageURL = "https://www.youtube.com/shorts/bbbbbbbbbbb"
+        track.artworkURL = "https://i.ytimg.com/vi_webp/aaaaaaaaaaa/mqdefault.webp"
+        track.artworkDataBase64 = artwork
+        track.sequence += 1
+        try send(track); info = NowPlayingInfo(zen: received!, previous: reload)
+        precondition(info.artwork == nil && !info.artworkIsAuthoritative, "Old image hid fallback")
+        precondition(info.artworkURL == "https://i.ytimg.com/vi/bbbbbbbbbbb/hqdefault.jpg")
+        track.artworkDataBase64 = "corrupt!"; track.artworkURL = ""
+        precondition(!NowPlayingInfo(zen: track).artworkIsAuthoritative, "Invalid image blocked exact fallback")
         provider.poll(at: Date().addingTimeInterval(12))
         precondition(received == nil, "Lost heartbeat not expired")
         track.sampledAt = Date().timeIntervalSince1970 - 30; track.sequence += 1

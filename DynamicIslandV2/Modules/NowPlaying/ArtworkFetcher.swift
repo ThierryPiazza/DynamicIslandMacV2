@@ -25,18 +25,28 @@ final class ArtworkFetcher {
     private let scriptQueue = DispatchQueue(label: "dynamicisland.artwork", qos: .utility)
 
     /// URLSession dedicata con timeout aggressivo per non bloccare lo URLSession condiviso.
-    private let session: URLSession = {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest  = 8
-        cfg.timeoutIntervalForResource = 15
-        return URLSession(configuration: cfg)
-    }()
+    private let session: URLSession
+
+    init(configuration: URLSessionConfiguration = .ephemeral) {
+        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForResource = 15
+        session = URLSession(configuration: configuration)
+    }
 
     deinit { session.invalidateAndCancel() }
 
     /// Da chiamare sul main thread.
     func fetch(title: String, artist: String, bundleID: String = "", pageURL: String = "", artworkURL: String = "", completion: @escaping (NSImage?) -> Void) {
-        let key = "\(bundleID)|\(pageURL)|\(artworkURL)|\(artist)–\(title)"
+        // Zen's extension handles arbitrary sites. Only fetch a known YouTube
+        // thumbnail here, never an untrusted page URL or a title-based guess.
+        let thumbnail: URL?
+        if bundleID == "app.zen-browser.zen" {
+            guard let url = Self.youtubeThumbnail(for: pageURL) else { completion(nil); return }
+            thumbnail = url
+        } else {
+            thumbnail = nil
+        }
+        let key = thumbnail?.absoluteString ?? "\(bundleID)|\(pageURL)|\(artworkURL)|\(artist)–\(title)"
 
         // 1. Cache hit → risposta immediata (e rinfresca la posizione LRU)
         if let cached = cache[key] {
@@ -55,6 +65,10 @@ final class ArtworkFetcher {
         // 3. Nuova richiesta
         pendingCompletions[key] = [completion]
 
+        if let thumbnail {
+            downloadImage(from: thumbnail, key: key, squareCrop: true)
+            return
+        }
         if let url = URL(string: artworkURL), ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
             downloadImage(from: url, key: key) { [weak self] in
                 self?.fetchFromPage(key: key, title: title, artist: artist, pageURL: pageURL)
@@ -116,12 +130,19 @@ final class ArtworkFetcher {
 
     // Internal (non private) per essere verificabile nei test.
     static func youtubeVideoID(from pageURL: String) -> String? {
-        guard !pageURL.isEmpty, let comps = URLComponents(string: pageURL) else { return nil }
+        guard !pageURL.isEmpty, let comps = URLComponents(string: pageURL),
+              ["https", "http"].contains(comps.scheme?.lowercased() ?? "") else { return nil }
         let host = (comps.host ?? "").lowercased()
 
         var id: String?
-        if host == "youtube.com" || host.hasSuffix(".youtube.com") {
-            id = comps.queryItems?.first(where: { $0.name == "v" })?.value
+        if host == "youtube.com" || host.hasSuffix(".youtube.com") ||
+            host == "youtube-nocookie.com" || host.hasSuffix(".youtube-nocookie.com") {
+            let path = comps.path.split(separator: "/")
+            if path.count >= 2, ["shorts", "embed", "live"].contains(path[0]) {
+                id = String(path[1])
+            } else {
+                id = comps.queryItems?.first(where: { $0.name == "v" })?.value
+            }
         } else if host == "youtu.be" {
             id = comps.path.split(separator: "/").first.map(String.init)
         }
@@ -130,6 +151,19 @@ final class ArtworkFetcher {
               id.range(of: #"^[A-Za-z0-9_-]{8,16}$"#, options: .regularExpression) != nil
         else { return nil }
         return id
+    }
+
+    static func youtubeThumbnail(for pageURL: String) -> URL? {
+        guard let id = youtubeVideoID(from: pageURL), id.count == 11 else { return nil }
+        return URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg")
+    }
+
+    static func youtubeThumbnailID(_ artworkURL: String) -> String? {
+        guard let url = URL(string: artworkURL), let host = url.host?.lowercased(),
+              host == "ytimg.com" || host.hasSuffix(".ytimg.com") else { return nil }
+        let path = url.path.split(separator: "/")
+        guard path.count >= 2, path[0] == "vi" || path[0] == "vi_webp" else { return nil }
+        return String(path[1])
     }
 
     // Internal (non private) per essere verificabile nei test.

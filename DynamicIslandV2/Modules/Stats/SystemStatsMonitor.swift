@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Combine
 import Darwin
 import IOKit.ps
@@ -12,6 +12,16 @@ struct SystemStatsSnapshot {
     var upload: Double?
     var battery: Double?
     var charging = false
+    struct AppUsage: Identifiable {
+        let id: pid_t
+        let name: String
+        let cpu: Double
+        let residentBytes: UInt64
+    }
+    var topApps: [AppUsage] = []
+    var diskFree: Int64?
+    var memoryHistory: [Double] = []
+    var uptimeMinutes = 0
     var history: [Double] = []
 
     static func percent(_ value: Double?) -> String {
@@ -33,19 +43,112 @@ final class SystemStatsMonitor: ObservableObject {
     private var previousNetwork: [String: (received: UInt64, sent: UInt64)] = [:]
     private var previousTime: TimeInterval?
     private var history: [Double] = []
+    private var memoryHistory: [Double] = []
+    private var indicators = Set<UUID>()
+    private var stoppedAt: TimeInterval?
+    private var diskFree: Int64?
+    private var nextDiskCheck: TimeInterval = 0
 
-    private init() {
+    private var menuVisible = false
+    private var detailsVisible = false
+    private var appTimes: [pid_t: UInt64] = [:]
+    private var appSampleTime: UInt64?
+
+    private init() {}
+
+    func setIndicator(_ id: UUID, visible: Bool) {
+        queue.async {
+            if visible { self.indicators.insert(id) }
+            else { self.indicators.remove(id) }
+            self.updateTimer()
+        }
+    }
+
+    func setMenuVisible(_ visible: Bool) {
+        queue.async {
+            self.menuVisible = visible
+            self.updateTimer()
+        }
+    }
+
+    func setDetailsVisible(_ visible: Bool) {
+        queue.async {
+            self.detailsVisible = visible
+            self.nextDiskCheck = 0
+            self.appTimes.removeAll()
+            self.appSampleTime = nil
+            if visible && self.timer != nil { _ = self.sampleApps() }
+            self.updateTimer()
+        }
+    }
+
+    private func updateTimer() {
+        guard menuVisible || detailsVisible || !indicators.isEmpty else {
+            timer?.cancel()
+            timer = nil
+            if stoppedAt == nil { stoppedAt = ProcessInfo.processInfo.systemUptime }
+            return
+        }
+        guard timer == nil else { return }
+        // During a tab transition, SwiftUI can remove one consumer just before
+        // the next appears. Keep the two-second cadence across this handoff.
+        let now = ProcessInfo.processInfo.systemUptime
+        let resuming = stoppedAt.map { now - $0 < 1 } ?? false
+        stoppedAt = nil
+        if !resuming {
+            previousCPU = nil
+            previousNetwork.removeAll()
+            previousTime = nil
+            history.removeAll()
+            memoryHistory.removeAll()
+        }
+        let delay = previousTime.map { max(0, 2 - (now - $0)) } ?? 0
+        if delay > 0 && detailsVisible { _ = sampleApps() }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: 2, leeway: .milliseconds(250))
+        timer.schedule(deadline: .now() + delay, repeating: 2, leeway: .milliseconds(250))
         timer.setEventHandler { [weak self] in self?.sample() }
         self.timer = timer
         timer.resume()
+    }
+
+    // Both counters use Mach ticks. One fully occupied core corresponds to 100%.
+    private func sampleApps() -> [SystemStatsSnapshot.AppUsage] {
+        let now = mach_absolute_time()
+        var current: [pid_t: UInt64] = [:]
+        var apps: [SystemStatsSnapshot.AppUsage] = []
+        let size = Int32(MemoryLayout<proc_taskinfo>.size)
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            let pid = app.processIdentifier
+            var task = proc_taskinfo()
+            guard proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, size) == size else { continue }
+            let ticks = task.pti_total_user + task.pti_total_system
+            current[pid] = ticks
+            guard let start = appSampleTime, now > start, let old = appTimes[pid], ticks >= old else { continue }
+            let cpu = Double(ticks - old) / Double(now - start)
+            apps.append(.init(id: pid, name: app.localizedName ?? "PID \(pid)", cpu: cpu,
+                              residentBytes: task.pti_resident_size))
+        }
+        appTimes = current
+        appSampleTime = now
+        apps.sort { $0.cpu == $1.cpu ? $0.id < $1.id : $0.cpu > $1.cpu }
+        return Array(apps.prefix(3))
     }
 
     private func sample() {
         let host = mach_host_self()
         defer { mach_port_deallocate(mach_task_self_, host) }
         var value = SystemStatsSnapshot()
+        if detailsVisible {
+            value.topApps = sampleApps()
+            let now = ProcessInfo.processInfo.systemUptime
+            if now >= nextDiskCheck {
+                let volume = FileManager.default.homeDirectoryForCurrentUser
+                let space = try? volume.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+                diskFree = space?.volumeAvailableCapacity.map(Int64.init)
+                nextDiskCheck = now + 30
+            }
+            value.diskFree = diskFree
+        }
         var cpu = host_cpu_load_info()
         var cpuCount = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.size)
         let cpuResult = withUnsafeMutablePointer(to: &cpu) {
@@ -79,6 +182,7 @@ final class SystemStatsMonitor: ObservableObject {
             value.memory = value.memoryUsed / value.memoryTotal
         }
         let now = ProcessInfo.processInfo.systemUptime
+        value.uptimeMinutes = Int(now / 60)
         var addresses: UnsafeMutablePointer<ifaddrs>?
         if getifaddrs(&addresses) == 0 {
             defer { freeifaddrs(addresses) }
@@ -130,6 +234,11 @@ final class SystemStatsMonitor: ObservableObject {
             history.append(cpu)
             if history.count > 60 { history.removeFirst(history.count - 60) }
         }
+        if let memory = value.memory {
+            memoryHistory.append(memory)
+            if memoryHistory.count > 60 { memoryHistory.removeFirst(memoryHistory.count - 60) }
+        }
+        value.memoryHistory = memoryHistory
         value.history = history
         let result = value
         DispatchQueue.main.async { [weak self] in self?.snapshot = result }

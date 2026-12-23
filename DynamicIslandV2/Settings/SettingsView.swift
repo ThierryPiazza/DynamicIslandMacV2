@@ -41,17 +41,6 @@ struct SettingsView: View {
     }
   }
 
-  /// Display attualmente collegati: (id, nome). Ricalcolato a ogni render.
-  private var availableDisplays: [(id: Int, name: String)] {
-    NSScreen.screens.compactMap { screen in
-      guard
-        let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
-          as? CGDirectDisplayID
-      else { return nil }
-      return (Int(id), screen.localizedName)
-    }
-  }
-
   var body: some View {
     HStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 6) {
@@ -83,40 +72,22 @@ struct SettingsView: View {
         Form {
           switch selection {
           case .appearance: AppearanceSettingsView(settings: settings, section: 0)
-          case .behavior: AppearanceSettingsView(settings: settings, section: 1)
+          case .behavior:
+            AppearanceSettingsView(settings: settings, section: 1)
+            AutomaticVisibilitySettings(rules: $settings.autoHide)
           case .content: AppearanceSettingsView(settings: settings, section: 2)
           default: EmptyView()
           }
 
           // ── Schermo ──────────────────────────────────────────────────────
           if selection == .screen {
-            Section("Schermo") {
-              Picker("Mostra il notch su", selection: $settings.preferredDisplayID) {
-                Text("Automatico").tag(0)
-                ForEach(availableDisplays, id: \.id) { display in
-                  Text(display.name).tag(display.id)
-                }
-                // Display scelto in passato ma ora scollegato: mantieni la voce
-                // così la selezione non si azzera (riaggancia quando ricollegato).
-                if settings.preferredDisplayID != 0,
-                  !availableDisplays.contains(where: { $0.id == settings.preferredDisplayID })
-                {
-                  Text("Display scollegato").tag(settings.preferredDisplayID)
-                }
-              }
-              Text(
-                "Con \"Automatico\" il notch va sul display integrato; se il Mac è chiuso (clamshell) passa allo schermo principale."
-              )
-              .font(.system(size: 11))
-              .foregroundColor(.secondary)
-            }
+            DisplaySettingsSection(settings: settings)
           }
 
           // ── Vista ────────────────────────────────────────────────────────
           if selection == .content {
             Section("Vista") {
               Toggle("Mostra barra tab quando aperto", isOn: $settings.showTabBar)
-              Toggle("Viste laterali nel notch compatto", isOn: $settings.compactSideViewsEnabled)
               Toggle("Attività nel notch compatto", isOn: $settings.compactActivitiesEnabled)
 
               Picker("Tab di default", selection: $settings.defaultTabIndex) {
@@ -218,7 +189,37 @@ struct SettingsView: View {
             AppUpdateSettings()
             Section("Sistema") {
               Toggle("Avvia al login", isOn: $settings.launchAtLogin)
-              Toggle("Scorciatoia globale ⌃⌥Spazio (apri/chiudi)", isOn: $settings.hotkeyEnabled)
+              Toggle("Inverti scorrimento del mouse", isOn: $settings.invertMouseScroll)
+              Text("Inverte la rotellina a scatti in tutte le app. Trackpad e scorrimento continuo restano invariati.")
+                .font(.caption).foregroundStyle(.secondary)
+              if settings.invertMouseScroll && settings.mouseScrollUnavailable {
+                Text("Scorrimento invariato. Autorizza Dynamic Island in Privacy e sicurezza → Accessibilità, poi torna qui.")
+                  .font(.caption).foregroundStyle(.orange)
+                Button("Apri Accessibilità…") {
+                  if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                    NSWorkspace.shared.open(url)
+                  }
+                }
+              }
+            }
+            Section("Scorciatoie globali") {
+              Toggle(isOn: $settings.expansionHotkeyEnabled) {
+                LabeledContent("Espandi o richiudi", value: "⌃⌥Spazio")
+              }
+              if settings.unavailableHotkeys.contains(.expansion) {
+                Text("⌃⌥Spazio non è disponibile. Controlla le scorciatoie delle altre app.")
+                  .font(.caption).foregroundStyle(.orange)
+              }
+              Toggle(isOn: $settings.visibilityHotkeyEnabled) {
+                LabeledContent("Nascondi o ripristina", value: "⌃⌘Spazio")
+              }
+              if settings.unavailableHotkeys.contains(.visibility) {
+                Text("⌃⌘Spazio non è disponibile. Controlla se macOS lo usa per Emoji e simboli.")
+                  .font(.caption).foregroundStyle(.orange)
+              } else if settings.visibilityHotkeyEnabled {
+                Text("Quando l’Island è nascosta, puoi cliccare e trascinare gli elementi sottostanti. Premi di nuovo ⌃⌘Spazio per ripristinarla.")
+                  .font(.caption).foregroundStyle(.secondary)
+              }
             }
           }
         }
@@ -229,4 +230,40 @@ struct SettingsView: View {
     .frame(width: 760, height: 660)
   }
 
+}
+
+
+private struct DisplaySettingsSection: View {
+  @ObservedObject var settings: ModuleSettings
+  @State private var screens = NSScreen.screens
+
+  var body: some View {
+    let automatic = NotchGeometry.preferredScreen(in: screens, preferredID: 0)
+    let disconnected = settings.preferredDisplayID != 0
+      && !screens.contains { $0.islandDisplayID == settings.preferredDisplayID }
+
+    Section("Schermo") {
+      Picker("Mostra l’Island su", selection: $settings.preferredDisplayID) {
+        Text("Automatico").tag(0)
+        ForEach(screens, id: \.islandDisplayID) { screen in
+          if let id = screen.islandDisplayID {
+            Text("\(screen.localizedName) · \(Int(screen.frame.width)) pt").tag(id)
+          }
+        }
+        if disconnected {
+          Text("Display scollegato").tag(settings.preferredDisplayID)
+        }
+      }
+      if let automatic, settings.preferredDisplayID == 0 || disconnected {
+        LabeledContent("Schermo in uso", value: automatic.localizedName)
+      }
+      Text(disconnected
+           ? "L’Island usa temporaneamente lo schermo più largo. Tornerà sul display scelto quando lo ricolleghi."
+           : "Automatico sceglie il desktop più largo in punti macOS. A parità di larghezza ha la precedenza lo schermo principale.")
+        .font(.caption).foregroundStyle(.secondary)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+      screens = NSScreen.screens
+    }
+  }
 }

@@ -2,6 +2,10 @@ import SwiftUI
 
 struct NowPlayingView: View {
     @ObservedObject var monitor: NowPlayingMonitor
+    let accent: Color
+    let glow: Bool
+    let vinyl: Bool
+    let animate: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -25,31 +29,15 @@ struct NowPlayingView: View {
         Button {
             monitor.openSourceApp()
         } label: {
-            Group {
-                if let img = monitor.info.artwork {
-                    Image(nsImage: img)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: 52, height: 52)
-                } else {
-                    Image(systemName: "music.note")
-                        .font(.system(size: 22))
-                        .foregroundColor(.white.opacity(0.4))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            let cover = AlbumCover(artwork: monitor.info.artwork, fallbackIcon: monitor.sourceIcon,
+                                   size: 52, vinyl: vinyl, spinning: animate && monitor.info.isActivelyPlaying)
+            cover
+                .overlay(RoundedRectangle(cornerRadius: cover.showsRecord ? 26 : 12, style: .continuous)
+                    .fill(Color.black.opacity(artworkHovered ? 0.22 : 0)))
+                .shadow(color: glow && cover.hasImage ? accent.opacity(0.48) : .clear, radius: 9)
+                .onHover { over in
+                    withAnimation(.easeInOut(duration: 0.16)) { artworkHovered = over }
                 }
-            }
-            .frame(width: 52, height: 52)
-            .fixedSize()
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .background(Color.white.opacity(0.08).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)))
-            .overlay(
-                // Indicatore visivo sottile: overlay scuro al hover
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.black.opacity(artworkHovered ? 0.22 : 0))
-            )
-            .onHover { over in
-                withAnimation(.easeInOut(duration: 0.16)) { artworkHovered = over }
-            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Apri il player")
@@ -126,7 +114,7 @@ struct NowPlayingView: View {
                         ? min(1, max(0, CGFloat(monitor.info.liveElapsed() / monitor.info.duration)))
                         : 0
                     Capsule()
-                        .fill(Color.white.opacity(0.76))
+                        .fill(accent.opacity(0.9))
                         .frame(width: geo.size.width * progress, height: 4)
                 }
             }

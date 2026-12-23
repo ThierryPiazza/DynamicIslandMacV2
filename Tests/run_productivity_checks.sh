@@ -14,8 +14,13 @@ swiftc -module-cache-path /tmp/DynamicIslandSwiftCache \
   DynamicIslandV2/Modules/FileHub/PDFConverter.swift \
   DynamicIslandV2/Modules/Shelf/ShelfFileActions.swift \
   DynamicIslandV2/Modules/Timer/PomodoroSession.swift \
+  DynamicIslandV2/System/MouseScrollController.swift \
+  DynamicIslandV2/System/HotkeyManager.swift \
   DynamicIslandV2/Core/ModuleSettings.swift \
   DynamicIslandV2/Core/NotchState.swift \
+  DynamicIslandV2/Window/AutomaticVisibility.swift \
+  DynamicIslandV2/Modules/NowPlaying/AlbumCover.swift \
+  DynamicIslandV2/Modules/NowPlaying/ArtworkAccent.swift \
   DynamicIslandV2/Window/NotchGeometry.swift \
   DynamicIslandV2/App/LaunchAtLoginManager.swift \
   Tests/ProductivityChecks.swift -o /tmp/dynamicisland-productivity-checks

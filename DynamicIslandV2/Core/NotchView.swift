@@ -3,9 +3,7 @@ import SwiftUI
 private enum NotchDesign {
     static let compactRadius: CGFloat = 13
     static let expandedRadius: CGFloat = 24
-    static let miniArtworkRadius: CGFloat = 7
     static let tabRadius: CGFloat = 8
-    static let progressLineWidth: CGFloat = 2.2
 
     static let hoverSpring = Animation.interpolatingSpring(mass: 1.0, stiffness: 560, damping: 44)
     static let morphSpring = Animation.interpolatingSpring(mass: 1.0, stiffness: 390, damping: 38)
@@ -27,7 +25,24 @@ struct NotchView: View {
 
     // Hover sopra il notch chiuso
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var artworkPalette: ArtworkAccent?
     @State private var isHovering = false
+
+    private var musicColor: Color {
+        settings.dynamicAccent && nowPlaying.info.hasContent ? artworkPalette?.primary ?? settings.accentColor : settings.accentColor
+    }
+
+    private var animateDetails: Bool {
+        !reduceMotion && !settings.reduceAnimations && settings.motion != .minimal
+    }
+
+    private var artworkKey: String? {
+        let info = nowPlaying.info
+        guard !notchState.isSuspended, info.artwork != nil,
+              settings.dynamicAccent || settings.dynamicBorder || settings.usesCoverClock else { return nil }
+        return info.contentIdentity + "|" + info.artworkURL
+    }
     // Bounce offset per feedback swipe canzone
     @State private var bounceOffset: CGFloat = 0
     // Task per apertura ritardata in hover mode
@@ -35,7 +50,6 @@ struct NotchView: View {
     // Peek al cambio brano: il notch compatto raddoppia in altezza e mostra
     // il titolo del brano appena partito tra cover e wave.
     @State private var peekTitle: String? = nil
-    @State private var peekTask: DispatchWorkItem? = nil
 
     /// Deve coincidere con il valore in NotchState.
     private let compactPaddingH: CGFloat = NotchState.compactPaddingH
@@ -43,21 +57,9 @@ struct NotchView: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .top) {
-
-                // ── FORMA NERA UNIFICATA ────────────────────────────────────────────
-                // Un'unica shape che morpha tra compact ed expanded con una sola spring:
-                // il panel non viene mai ridimensionato, quindi niente scatti del frame
-                // né swap di view durante l'apertura/chiusura.
-                islandShape(proxySize: proxy.size)
-
-                // ── CONTENUTO ESPANSO / HUD ──────────────────────────────────────────
-                VStack(spacing: 0) {
-                    Spacer().frame(height: currentGeometry.frame.height)
-                    expandedContentView
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if !notchState.isSuspended {
+                    islandShape(proxySize: proxy.size)
                 }
-                .frame(height: currentGeometry.frame.height + notchState.expandedContentHeight)
-                .animation(NotchDesign.contentSpring, value: notchState.expandedContentHeight)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
             // Click: apre in modalità click e mix
@@ -71,13 +73,14 @@ struct NotchView: View {
                         // Deferiamo al ciclo successivo per evitare mutazioni @State
                         // mentre SwiftUI sta ancora processando un aggiornamento pubblicato.
                         DispatchQueue.main.async {
-                            withAnimation(NotchDesign.hoverSpring) { isHovering = true }
+                            guard !notchState.isSuspended else { return }
+                            withAnimation(settings.motion.animation(NotchDesign.hoverSpring)) { isHovering = true }
                             scheduleHoverOpen()
                         }
                     },
                     onExit: {
                         DispatchQueue.main.async {
-                            withAnimation(NotchDesign.hoverSpring) { isHovering = false }
+                            withAnimation(settings.motion.animation(NotchDesign.hoverSpring)) { isHovering = false }
                             hoverOpenTask?.cancel()
                             hoverOpenTask = nil
                             notchState.collapseIfNotHovered()
@@ -97,32 +100,45 @@ struct NotchView: View {
         .ignoresSafeArea(.all)
         .environment(\.colorScheme, .dark)
         .transaction { if reduceMotion || settings.reduceAnimations { $0.animation = nil; $0.disablesAnimations = true } }
+        .task(id: artworkKey) {
+            artworkPalette = nil
+            guard artworkKey != nil,
+                  let image = nowPlaying.info.artwork?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            else { return }
+            let palette = await Task.detached(priority: .utility) { ArtworkAccent.palette(in: image) }.value
+            guard !Task.isCancelled else { return }
+            artworkPalette = palette
+        }
+        .onChange(of: notchState.isSuspended) { _, suspended in
+            guard suspended else { return }
+            isHovering = false
+            peekTitle = nil
+            hoverOpenTask?.cancel()
+        }
         .onDisappear {
             hoverOpenTask?.cancel()
-            peekTask?.cancel()
         }
-        .animation(NotchDesign.fade, value: settings.notchOpacity)
+        .animation(settings.motion.animation(NotchDesign.fade), value: settings.notchOpacity)
         .onChange(of: settings.visibleTabs) { _, tabs in
             if case .expanded(let current) = notchState.displayState, !tabs.contains(current), let first = tabs.first {
                 notchState.switchTab(first)
             }
         }
-        // Spring critico Apple-style: nessun overshoot, sensazione "pesante e precisa"
-        .animation(NotchDesign.morphSpring, value: notchState.displayState)
+        .onChange(of: notchState.displayState.isExpanded) { _, expanded in
+            if expanded { peekTitle = nil }
+        }
         .onChange(of: nowPlaying.info.title) { _, newTitle in
-            // Peek solo in compact, con un brano reale in riproduzione.
-            guard settings.compactTitle, settings.showsCompactMusic, !newTitle.isEmpty,
-                  nowPlaying.info.isPlaying,
-                  !notchState.displayState.isExpanded else { return }
-            DispatchQueue.main.async {
-                peekTask?.cancel()
-                withAnimation(NotchDesign.morphSpring) { peekTitle = newTitle }
-                let task = DispatchWorkItem {
-                    withAnimation(NotchDesign.morphSpring) { peekTitle = nil }
-                }
-                peekTask = task
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: task)
+            guard !notchState.isSuspended, settings.compactTitle, settings.showsCompactMusic,
+                  nowPlaying.info.isActivelyPlaying, !notchState.displayState.isExpanded else {
+                peekTitle = nil
+                return
             }
+            peekTitle = newTitle
+        }
+        .task(id: peekTitle) {
+            guard peekTitle != nil else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            peekTitle = nil
         }
         .onChange(of: notchState.lastSwipe) { _, direction in
             guard let dir = direction else { return }
@@ -137,10 +153,10 @@ struct NotchView: View {
                 }
             }
 
-            let dx: CGFloat = dir == .right ? -20 : 20
-            withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 760, damping: 34)) { bounceOffset = dx }
+            let dx: CGFloat = settings.motion == .minimal || reduceMotion || settings.reduceAnimations ? 0 : (dir == .right ? -20 : 20)
+            withAnimation(settings.motion.animation(.interpolatingSpring(mass: 1.0, stiffness: 760, damping: 34))) { bounceOffset = dx }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-                withAnimation(NotchDesign.quickSpring) { bounceOffset = 0 }
+                withAnimation(settings.motion.animation(NotchDesign.quickSpring)) { bounceOffset = 0 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 notchState.lastSwipe = nil
@@ -177,9 +193,22 @@ struct NotchView: View {
 
     // MARK: - Island shape (compact ↔ expanded)
 
-    /// Unica forma nera per tutti gli stati. In compact copre il notch hardware
-    /// (allungandosi per art+bars quando suona), in expanded riempie l'intero panel.
-    /// Larghezza, altezza e raggio animano insieme con una sola spring → morph fluido.
+    // Only fade the contents. The surface owns all changes of size and position.
+    private var contentTransition: AnyTransition {
+        guard !reduceMotion, !settings.reduceAnimations else { return .identity }
+        let timing: (delay: Double, fadeIn: Double, fadeOut: Double)
+        switch settings.motion {
+        case .smooth:  timing = (0.16, 0.12, 0.07)
+        case .elastic: timing = (0.14, 0.14, 0.07)
+        case .fast:    timing = (0.09, 0.08, 0.04)
+        case .minimal: timing = (0.06, 0.06, 0.03)
+        }
+        return .asymmetric(
+            insertion: .opacity.animation(.easeOut(duration: timing.fadeIn).delay(timing.delay)),
+            removal: .opacity.animation(.easeIn(duration: timing.fadeOut))
+        )
+    }
+
     @ViewBuilder
     private func islandShape(proxySize: CGSize) -> some View {
         let expanded = notchState.displayState.isExpanded
@@ -187,14 +216,20 @@ struct NotchView: View {
         let activity = expanded ? nil : progressActivity
         let bottomRadius = expanded ? NotchDesign.expandedRadius : NotchDesign.compactRadius
         let playing = nowPlaying.info.isActivelyPlaying && !expanded && activity == nil
-        let showSides = settings.showsCompactMusic
-        // Peek cambio brano: forma alta il doppio, pill + titolo nella fascia inferiore.
-        let peeking = settings.compactTitle && peekTitle != nil && playing && showSides
-        let compactW: CGFloat = (playing && showSides) || activity != nil
-            ? currentGeometry.frame.width + compactPaddingH * 2
-            : currentGeometry.frame.width
+        let mini = settings.miniIsland
+        let left = settings.visibleIndicator(settings.leftIndicator, playing: playing)
+        let right = settings.visibleIndicator(settings.rightIndicator, playing: playing)
+        let peeking = settings.compactTitle && peekTitle != nil && playing && settings.showsCompactMusic
+        let sideWidth = activity != nil ? compactPaddingH : max(
+            left.sideWidth(mini: mini, horizontalClock: settings.horizontalClock),
+            right.sideWidth(mini: mini, horizontalClock: settings.horizontalClock))
+        // On displays without a camera cutout the gap can shrink as well.
+        let narrow = mini && !currentGeometry.hasPhysicalNotch && !peeking && activity == nil
+        let centerWidth = narrow ? CGFloat(52) : currentGeometry.frame.width
+        let compactW = centerWidth + sideWidth * 2
         let shapeW: CGFloat = expanded ? proxySize.width  : compactW
-        let compactH: CGFloat = currentGeometry.frame.height * (peeking ? 2 : 1) + NotchState.compactVisibleExtension
+        let stripHeight = narrow ? CGFloat(26) : currentGeometry.frame.height
+        let compactH = stripHeight * (peeking ? 2 : 1) + NotchState.compactVisibleExtension
         let shapeH: CGFloat = expanded ? currentGeometry.frame.height + notchState.expandedContentHeight : compactH
         // Il perimetro mantiene la sua posizione; l'isola compatta resta al suo interno.
         let islandInset: CGFloat = expanded ? 0 : NotchState.compactVisibleExtension
@@ -208,31 +243,30 @@ struct NotchView: View {
         // Il bordo esterno più basso richiede un raggio maggiore per mantenere
         // il centro della curva allineato a quello della sagoma nera.
         let progressRadius = max(0, islandRadius + progressH - islandH)
-        let hoverScale = isHovering && !expanded
+        let hoverScale = isHovering && !expanded && !mini && settings.motion != .minimal
         let interactionScale: CGFloat = hoverScale ? 1.06 : 1
         let interactionRect = CGRect(
             x: -islandW * interactionScale / 2 + bounceOffset * interactionScale,
             y: -0.8 * interactionScale,
             width: islandW * interactionScale, height: islandH * interactionScale)
 
+        // The same animated frame clips incoming and outgoing views, including
+        // a quick reversal or a switch between tabs of different heights.
         ZStack(alignment: .top) {
-            NotchShape(bottomRadius: islandRadius)
-                .fill(Color.black.opacity(settings.notchOpacity))
-                .frame(width: islandW, height: islandH)
-
-
-            if let activity {
+            if case .expanded(let tab) = notchState.displayState {
+                expandedContent(tab: tab)
+                    .frame(width: proxySize.width, height: islandH)
+                    .transition(contentTransition)
+            } else if let activity {
                 CompactActivityView(activity: activity, sideWidth: compactPaddingH - 5) {
                     activities.openCurrent(in: notchState)
                 }
                 .frame(width: islandW, height: currentGeometry.frame.height)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .transition(.opacity)
-            } else if playing && showSides {
+                .transition(contentTransition)
+            } else if sideWidth > 0 || peeking {
                 HStack(spacing: 0) {
-                    if settings.compactArtwork {
-                        compactArtPill.padding(.leading, 9)
-                    }
+                    indicator(left)
+                        .frame(width: max(0, sideWidth - islandInset))
                     if peeking, let title = peekTitle {
                         Text(title)
                             .font(.system(size: 11, weight: .semibold))
@@ -241,22 +275,24 @@ struct NotchView: View {
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity)
                             .padding(.horizontal, 6)
-                            .transition(.opacity)
+                            .transition(contentTransition)
                     } else {
-                        Spacer()
+                        Spacer(minLength: 0)
                     }
-                    compactBarsPill
-                        .padding(.trailing, 9)
+                    indicator(right)
+                        .frame(width: max(0, sideWidth - islandInset))
                 }
-                // Durante il peek la riga scende nella metà inferiore (sotto il
-                // notch hardware), così cover, titolo e wave restano visibili.
-                .frame(height: currentGeometry.frame.height)
+                .foregroundStyle(playing ? musicColor : settings.accentColor)
+                .frame(height: stripHeight)
                 .frame(width: islandW, height: islandH,
                        alignment: peeking ? .bottom : .top)
-                .animation(NotchDesign.morphSpring, value: peeking)
-                .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .top)))
+                .transition(contentTransition)
             }
         }
+        .frame(width: islandW, height: islandH, alignment: .top)
+        .background { islandBackground(radius: islandRadius, expanded: expanded) }
+        // Ritaglia anche l’ombra di Liquid Glass, lasciando il bordo musicale sopra.
+        .clipShape(NotchShape(bottomRadius: islandRadius))
         .frame(width: shapeW, height: shapeH, alignment: .top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) {
@@ -268,10 +304,12 @@ struct NotchView: View {
                     .offset(x: progressRightExtension / 2)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-            } else if (expanded || activity == nil) && settings.showsCompactProgress {
+            } else if (expanded || activity == nil) && settings.showsCompactProgress && nowPlaying.info.isActivelyPlaying {
                 NotchProgressIndicator(
                     nowPlaying: nowPlaying,
-                    color: settings.accentColor,
+                    color: musicColor,
+                    border: settings.dynamicBorder ? artworkPalette : nil,
+                    animated: animateDetails,
                     bottomRadius: progressRadius,
                     shapeWidth: progressW,
                     shapeHeight: progressH
@@ -283,10 +321,8 @@ struct NotchView: View {
         .offset(x: expanded ? 0 : bounceOffset, y: expanded ? 0 : -0.8)
         // Scala uniforme: anche durante l'hover la copertina resta quadrata.
         .scaleEffect(hoverScale ? 1.06 : 1.0, anchor: .top)
-        .animation(NotchDesign.hoverSpring, value: isHovering)
-        .animation(NotchDesign.morphSpring, value: shapeW)
-        .animation(NotchDesign.morphSpring, value: shapeH)
-        .animation(NotchDesign.morphSpring, value: bottomRadius)
+        .animation(settings.motion.animation(NotchDesign.hoverSpring), value: isHovering)
+        .animation(settings.motion.animation(NotchDesign.morphSpring), value: CGSize(width: shapeW, height: shapeH))
         .onChange(of: interactionRect, initial: true) { _, rect in
             guard !expanded else { return }
             notchState.compactInteractionRadius = islandRadius * interactionScale
@@ -294,73 +330,83 @@ struct NotchView: View {
         }
     }
 
+    private func islandBackground(radius: CGFloat, expanded: Bool) -> some View {
+        let shape = NotchShape(bottomRadius: radius)
+        let glass = expanded && settings.glassEnabled && !reduceTransparency
+        // Keep the base shape mounted while the glass material appears or disappears.
+        return shape.fill(Color.black.opacity(glass ? 0 : reduceTransparency ? 1 : settings.notchOpacity))
+            .background {
+                if glass {
+                    if #available(macOS 26, *) {
+                        Color.clear.glassEffect(.regular.tint(.black.opacity(0.48 * settings.notchOpacity)), in: shape)
+                    } else {
+                        shape.fill(.ultraThinMaterial)
+                            .overlay(shape.fill(.black.opacity(0.52 * settings.notchOpacity)))
+                            .overlay(shape.stroke(.white.opacity(0.15), lineWidth: 1))
+                    }
+                }
+            }
+    }
+
     // MARK: - Compact pills
 
-    /// Miniatura quadrata: fissa le dimensioni prima di ritagliare l'immagine.
-    private var compactArtPill: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: NotchDesign.miniArtworkRadius, style: .continuous).fill(Color.black)
-            if let img = nowPlaying.info.artwork {
-                Image(nsImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 22, height: 22)
-            } else {
-                Image(systemName: "music.note")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundColor(.white.opacity(0.45))
-            }
+    @ViewBuilder
+    private func indicator(_ kind: CompactIndicator) -> some View {
+        let mini = settings.miniIsland
+        switch kind {
+        case .off: Color.clear
+        case .artwork:
+            let cover = AlbumCover(artwork: nowPlaying.info.artwork, fallbackIcon: nowPlaying.sourceIcon,
+                                   size: mini ? 17 : 22, vinyl: settings.vinylArtwork,
+                                   spinning: animateDetails && nowPlaying.info.isActivelyPlaying)
+            cover
+                .shadow(color: settings.artworkGlow && cover.hasImage
+                        ? musicColor.opacity(0.6) : .clear, radius: mini ? 2 : 4)
+        case .clock:
+            let tint = nowPlaying.info.isActivelyPlaying ? musicColor : settings.accentColor
+            let minutes = settings.usesCoverClock ? artworkPalette?.primary ?? settings.accentColor : tint
+            CompactClock(accent: minutes,
+                         horizontal: settings.horizontalClock, mini: mini,
+                         animated: settings.flipClock && animateDetails)
+        case .remaining: RemainingTimeIndicator(info: nowPlaying.info)
+        case .cpu, .battery, .memory: CompactSystemIndicator(indicator: kind, mini: mini)
+        case .wave: compactBarsPill
         }
-        .frame(width: 22, height: 22)
-        .fixedSize()
-        .clipShape(RoundedRectangle(cornerRadius: NotchDesign.miniArtworkRadius, style: .continuous))
     }
 
     /// Tre barre animate su sfondo nero a capsula.
     private var compactBarsPill: some View {
         HStack(spacing: 2) {
             ForEach(0..<3, id: \.self) { i in
-                if settings.reduceAnimations || reduceMotion {
-                    Capsule().fill(settings.accentColor).frame(width: 3, height: CGFloat(6 + i * 4))
+                if !animateDetails {
+                    Capsule().fill(musicColor).frame(width: 3, height: CGFloat(6 + i * 4))
                 } else {
-                    MusicBar(delay: Double(i) * 0.15, color: settings.accentColor)
+                    MusicBar(delay: Double(i) * 0.15, color: musicColor)
                 }
             }
         }
-        .padding(.horizontal, 6)
-        .frame(height: 22)
+        .padding(.horizontal, settings.miniIsland ? 2 : 6)
+        .frame(height: settings.miniIsland ? 17 : 22)
         .background(Capsule().fill(Color.black))
     }
 
     // MARK: - Content (expanded / HUD only)
 
-    @ViewBuilder
-    private var expandedContentView: some View {
-        switch notchState.displayState {
-        case .compact:
-            EmptyView()
-
-        case .expanded(let tab):
-            VStack(spacing: 0) {
-                if settings.showTabBar {
-                    tabBar(active: tab)
-                        .padding(.top, 6)
-                }
-                tabContent(tab: tab)
-                    .id(tab)   // forza SwiftUI a ricreare la view al cambio tab → attiva la transition
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, 8)
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)),
-                        removal:   .opacity.combined(with: .scale(scale: 0.97, anchor: .top))
-                    ))
-                    .animation(NotchDesign.contentSpring, value: tab)
+    private func expandedContent(tab: ExpandedTab) -> some View {
+        VStack(spacing: 0) {
+            Spacer().frame(height: currentGeometry.frame.height)
+            if settings.showTabBar {
+                tabBar(active: tab)
+                    .padding(.top, 6)
             }
-            .transition(.asymmetric(
-                insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)),
-                removal:   .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
-            ))
-
+            ZStack(alignment: .top) {
+                tabContent(tab: tab)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id(tab)
+                    .transition(contentTransition)
+            }
+            .padding(.bottom, 8)
+            .animation(settings.motion.animation(NotchDesign.contentSpring), value: tab)
         }
     }
 
@@ -374,7 +420,7 @@ struct NotchView: View {
                 tabButton(tab, icon: tab.icon, active: active)
             }
         }
-        .animation(NotchDesign.contentSpring, value: active)
+        .animation(settings.motion.animation(NotchDesign.contentSpring), value: active)
     }
 
     private func tabButton(_ tab: ExpandedTab, icon: String, active: ExpandedTab) -> some View {
@@ -392,7 +438,7 @@ struct NotchView: View {
                             .matchedGeometryEffect(id: "tabPill", in: tabIndicatorNS)
                     }
                 }
-                .animation(NotchDesign.contentSpring, value: isActive)
+                .animation(settings.motion.animation(NotchDesign.contentSpring), value: isActive)
         }
         .buttonStyle(.plain)
         .help(tab.title)
@@ -405,7 +451,8 @@ struct NotchView: View {
     private func tabContent(tab: ExpandedTab) -> some View {
         switch tab {
         case .nowPlaying:
-            NowPlayingView(monitor: nowPlaying)
+            NowPlayingView(monitor: nowPlaying, accent: musicColor, glow: settings.artworkGlow,
+                           vinyl: settings.vinylArtwork, animate: animateDetails)
         case .shelf:
             FileHubView(vm: activities.fileHub, shelf: shelf, isDragging: notchState.isDragging)
                 .onReceive(shelf.$showsActions) { notchState.isShowingShelfActions = $0 }
@@ -565,6 +612,8 @@ struct NotchPerimeterShape: Shape {
 struct NotchProgressIndicator: View {
     let nowPlaying: NowPlayingMonitor
     let color: Color
+    let border: ArtworkAccent?
+    let animated: Bool
     let bottomRadius: CGFloat
     let shapeWidth: CGFloat
     let shapeHeight: CGFloat
@@ -572,31 +621,35 @@ struct NotchProgressIndicator: View {
     private let lineWidth: CGFloat = 2.5
 
     var body: some View {
-        // Tick a 0.5s solo mentre suona: da fermo lo schedule è praticamente
-        // inerte (il parent ri-renderizza al cambio di stato e lo riattiva).
-        TimelineView(.periodic(from: .now, by: nowPlaying.info.isActivelyPlaying ? 0.5 : 3600)) { _ in
-            let info = nowPlaying.info
-            let hasProgress = info.isActivelyPlaying && info.duration > 0
-            let progress: CGFloat = hasProgress
-                ? min(1, max(0, CGFloat(info.liveElapsed() / info.duration)))
-                : 0
-
-            NotchPerimeterShape(bottomRadius: bottomRadius, lineWidth: lineWidth)
-            .trim(from: 0, to: progress)
-            .stroke(
-                color,
-                style: StrokeStyle(
-                    lineWidth: lineWidth,
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
-            .shadow(color: color.opacity(0.65), radius: 3)
-            .frame(width: shapeWidth, height: shapeHeight)
-            .clipShape(NotchShape(bottomRadius: bottomRadius))
-            .opacity(hasProgress ? 1 : 0)
+        let path = NotchPerimeterShape(bottomRadius: bottomRadius, lineWidth: lineWidth)
+        ZStack {
+            if let border {
+                FlowingGradient(palette: border, animated: animated)
+                    .mask {
+                        ZStack {
+                            path.stroke(.white.opacity(nowPlaying.info.duration > 0 ? 0.45 : 1), lineWidth: 1.4)
+                            progress(path, tint: .white)
+                        }
+                    }
+            } else {
+                progress(path, tint: color)
+            }
         }
-        .frame(width: shapeWidth, height: shapeHeight, alignment: .top)
+        .frame(width: shapeWidth, height: shapeHeight)
+        .clipShape(NotchShape(bottomRadius: bottomRadius))
+    }
+
+    @ViewBuilder
+    private func progress(_ path: NotchPerimeterShape, tint: Color) -> some View {
+        if nowPlaying.info.duration > 0 {
+            TimelineView(.periodic(from: .now, by: 0.5)) { tick in
+                let info = nowPlaying.info
+                let fraction = info.liveElapsed(at: tick.date) / max(info.duration, 0.001)
+                path.trim(from: 0, to: min(1, max(0, fraction)))
+                    .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+                    .shadow(color: tint.opacity(0.65), radius: 3)
+            }
+        }
     }
 }
 

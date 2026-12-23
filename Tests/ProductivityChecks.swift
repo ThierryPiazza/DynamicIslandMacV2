@@ -1,3 +1,4 @@
+import Carbon
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -16,10 +17,72 @@ struct ProductivityChecks {
         try checkReminderTiming()
         checkClipboard(defaults)
         checkTabs(defaults)
+        checkVisibility()
+        checkDisplaySelection()
+        checkArtworkAccent()
+        checkAlbumCover()
+        checkMouseScroll(defaults)
         checkPomodoro()
         try checkFiles()
         try await checkExportSafety()
         print("PASS: migrazione e ricerca note, checklist, preferiti persistenti, ordine/visibilità/swipe, Pomodoro e file senza sovrascrittura.")
+    }
+
+    @MainActor static func checkAlbumCover() {
+        let icon = NSImage(size: NSSize(width: 22, height: 22))
+        let art = NSImage(size: NSSize(width: 320, height: 320))
+        for size: CGFloat in [17, 22, 52] {
+            let missing = AlbumCover(artwork: nil, fallbackIcon: nil, size: size, vinyl: true, spinning: true)
+            let fallback = AlbumCover(artwork: nil, fallbackIcon: icon, size: size, vinyl: true, spinning: true)
+            let playing = AlbumCover(artwork: art, fallbackIcon: icon, size: size, vinyl: true, spinning: true)
+            let paused = AlbumCover(artwork: art, fallbackIcon: icon, size: size, vinyl: true, spinning: false)
+            let plain = AlbumCover(artwork: art, fallbackIcon: icon, size: size, vinyl: false, spinning: true)
+            precondition(!missing.hasImage && !missing.rotates)
+            precondition(fallback.hasImage && !fallback.showsRecord && !fallback.rotates)
+            precondition(playing.showsRecord && playing.rotates)
+            precondition(paused.showsRecord && !paused.rotates && !plain.rotates)
+        }
+        print("PASS: rotazione solo con copertina, vinile e riproduzione attivi.")
+    }
+
+    @MainActor static func checkMouseScroll(_ defaults: UserDefaults) {
+        let settings = ModuleSettings(defaults: defaults, usesSystemServices: false)
+        precondition(!settings.invertMouseScroll)
+        settings.invertMouseScroll = true
+        precondition(ModuleSettings(defaults: defaults, usesSystemServices: false).invertMouseScroll)
+        settings.invertMouseScroll = false
+
+        func sample(_ units: CGScrollEventUnit) -> CGEvent {
+            CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: 3, wheel2: -7, wheel3: 0)!
+        }
+        let fields: [CGEventField] = [.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2,
+            .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2,
+            .scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2,
+            .scrollWheelEventAcceleratedDeltaAxis1, .scrollWheelEventRawDeltaAxis2]
+        func values(_ event: CGEvent) -> [Int64] { fields.map { event.getIntegerValueField($0) } }
+        let wheel = sample(.line)
+        wheel.flags = [.maskShift]
+        wheel.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: 2.125)
+        wheel.setIntegerValueField(.scrollWheelEventAcceleratedDeltaAxis1, value: 21)
+        wheel.setIntegerValueField(.scrollWheelEventRawDeltaAxis2, value: -5)
+        let original = values(wheel)
+        MouseWheel.invert(wheel)
+        precondition(values(wheel) == original.map { -$0 } && wheel.flags.contains(.maskShift))
+        MouseWheel.invert(wheel)
+        precondition(values(wheel) == original)
+        let trackpad = sample(.pixel)
+        let pixels = values(trackpad)
+        MouseWheel.invert(trackpad)
+        precondition(values(trackpad) == pixels)
+        for phase: CGEventField in [.scrollWheelEventScrollPhase, .scrollWheelEventMomentumPhase,
+                                    .scrollWheelEventMomentumOptionPhase] {
+            let gesture = sample(.line)
+            gesture.setIntegerValueField(phase, value: 1)
+            let before = values(gesture)
+            MouseWheel.invert(gesture)
+            precondition(values(gesture) == before)
+        }
+        print("PASS: rotellina su entrambi gli assi, precisione, gesti, inerzia e scorrimento continuo.")
     }
 
     static func checkNotes(_ defaults: UserDefaults) throws {
@@ -237,6 +300,49 @@ struct ProductivityChecks {
         precondition(ClipboardMonitor(defaults: defaults, startMonitoring: false).items[0].id == pinned.id)
     }
 
+    static func checkDisplaySelection() {
+        let widths: [(id: Int?, width: CGFloat)] = [(10, 1512), (20, 2560), (30, 1080)]
+        precondition(NotchGeometry.preferredIndex(in: [], preferredID: 0) == nil)
+        precondition(NotchGeometry.preferredIndex(in: widths, preferredID: 0) == 1)
+        precondition(NotchGeometry.preferredIndex(in: widths, preferredID: 30) == 2)
+        precondition(NotchGeometry.preferredIndex(in: widths, preferredID: 99) == 1)
+        precondition(NotchGeometry.preferredIndex(in: [(10, 1920), (20, 1920)], preferredID: 0) == 0)
+        precondition(NotchGeometry.preferredIndex(in: [(10, 1512), (20, 1440)], preferredID: 0) == 0)
+        precondition(NotchGeometry.preferredIndex(in: [(10, 1512)], preferredID: 20) == 0)
+        print("PASS: schermo più largo, selezione manuale, parità e scollegamento.")
+    }
+
+    static func checkVisibility() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let window: [String: Any] = [
+            kCGWindowOwnerPID as String: NSNumber(value: 42),
+            kCGWindowBounds as String: screen.dictionaryRepresentation
+        ]
+        precondition(AutomaticVisibility.coversDisplay(windows: [window], pid: 42, screen: screen))
+        precondition(!AutomaticVisibility.coversDisplay(windows: [window], pid: 41, screen: screen))
+        precondition(!AutomaticVisibility.coversDisplay(windows: [window], pid: 42, screen: screen.offsetBy(dx: 1440, dy: 0)))
+        precondition(!AutomaticVisibility.coversDisplay(windows: [window], pid: 42, screen: screen.insetBy(dx: -20, dy: -20)))
+    }
+
+    static func checkArtworkAccent() {
+        let context = CGContext(data: nil, width: 24, height: 24, bitsPerComponent: 8, bytesPerRow: 96,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let rect = CGRect(x: 0, y: 0, width: 24, height: 24)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fill(rect)
+        precondition(ArtworkAccent.palette(in: context.makeImage()!) == nil)
+        context.setFillColor(CGColor(red: 0.9, green: 0.1, blue: 0.1, alpha: 1))
+        context.fill(rect.insetBy(dx: 4, dy: 4))
+        let color = NSColor(ArtworkAccent.palette(in: context.makeImage()!)!.primary).usingColorSpace(.sRGB)!
+        precondition(color.redComponent > 0.8 && color.blueComponent < 0.3)
+        context.setFillColor(CGColor(red: 0.1, green: 0.1, blue: 0.85, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 5, height: 24))
+        let palette = ArtworkAccent.palette(in: context.makeImage()!)!
+        let secondary = NSColor(palette.secondary).usingColorSpace(.sRGB)!
+        precondition(secondary.blueComponent > 0.8 && secondary.redComponent < 0.3)
+    }
+
     static func checkTabs(_ defaults: UserDefaults) {
         defaults.set([6, 5, 5, 999, 3], forKey: "mod.tabOrder")
         defaults.set(ExpandedTab.allCases.map(\.rawValue) + [6, 999], forKey: "mod.hiddenTabs")
@@ -262,7 +368,80 @@ struct ProductivityChecks {
         state.collapse()
         state.switchToAdjacentTab(direction: .left)
         precondition(!state.displayState.isExpanded)
+        state.isSuspended = true
+        state.expand(tab: .notes)
+        state.showDropZone()
+        state.switchTab(.stats)
+        precondition(state.displayState == .compact)
+        state.isSuspended = false
+        state.expand(tab: .stats)
+        precondition(state.displayState == .expanded(tab: .stats))
+        state.collapse()
+        precondition(settings.rightIndicator == .wave && settings.expansionHotkeyEnabled && settings.visibilityHotkeyEnabled)
+        precondition(IslandHotkey.expansion.modifiers == UInt32(controlKey | optionKey))
+        precondition(IslandHotkey.visibility.modifiers == UInt32(controlKey | cmdKey))
+        for action in IslandHotkey.allCases {
+            precondition(IslandHotkey(eventID: action.eventID) == action)
+        }
+        precondition(IslandHotkey(eventID: EventHotKeyID(signature: 0, id: 1)) == nil)
+        defaults.removeObject(forKey: "mod.expansionHotkey")
+        defaults.removeObject(forKey: "mod.visibilityHotkey")
+        defaults.set(false, forKey: "mod.hotkey")
+        let disabled = ModuleSettings(defaults: defaults, usesSystemServices: false)
+        precondition(!disabled.expansionHotkeyEnabled && !disabled.visibilityHotkeyEnabled)
+        disabled.visibilityHotkeyEnabled = true
+        let visibilityOnly = ModuleSettings(defaults: defaults, usesSystemServices: false)
+        precondition(!visibilityOnly.expansionHotkeyEnabled && visibilityOnly.visibilityHotkeyEnabled)
+        // Simulate an older install that has never saved independent indicators.
+        defaults.removeObject(forKey: "mod.leftIndicator")
+        defaults.removeObject(forKey: "mod.rightIndicator")
+        defaults.set(true, forKey: "mod.compactClock")
+        precondition(ModuleSettings(defaults: defaults, usesSystemServices: false).rightIndicator == .clock)
+        defaults.set("battery", forKey: "mod.musicIndicator")
+        defaults.set(false, forKey: "mod.compactArtwork")
+        let migrated = ModuleSettings(defaults: defaults, usesSystemServices: false)
+        precondition(migrated.leftIndicator == .off && migrated.rightIndicator == .battery)
+        settings.leftIndicator = .clock
+        settings.dynamicAccent = false
+        precondition(settings.usesCoverClock)
+        settings.horizontalClock = true
+        precondition(!settings.usesCoverClock)
+        settings.horizontalClock = false
+        settings.leftIndicator = .memory
+        precondition(!settings.usesCoverClock)
+        settings.rightIndicator = .remaining
+        settings.miniIsland = true
+        settings.horizontalClock = true
+        settings.flipClock = false
+        settings.dynamicBorder = true
+        settings.vinylArtwork = true
+        for indicator in CompactIndicator.allCases {
+            precondition(settings.visibleIndicator(indicator, playing: true) == indicator)
+            precondition(settings.visibleIndicator(indicator, playing: false) == (indicator.requiresPlayback ? .off : indicator))
+            precondition(indicator.sideWidth(mini: true, horizontalClock: true) <= indicator.sideWidth(mini: false, horizontalClock: true))
+        }
+        settings.showIdleIndicators = false
+        precondition(settings.visibleIndicator(.clock, playing: false) == .off)
+        settings.motion = .elastic
+        settings.glassEnabled = true
+        settings.dynamicAccent = false
+        settings.artworkGlow = false
+        precondition(settings.autoHide.matches(bundleID: "com.apple.iWork.Keynote", category: nil))
+        precondition(settings.autoHide.matches(bundleID: "game", category: "public.app-category.action-games"))
+        precondition(!settings.autoHide.matches(bundleID: "org.videolan.vlc", category: "public.app-category.video"))
+        precondition(!settings.autoHide.matches(bundleID: "com.apple.Safari", category: nil))
+        settings.autoHide.overrides["com.microsoft.Powerpoint"] = false
+        settings.autoHide.overrides["extra"] = true
+        settings.visibilityHotkeyEnabled = false
         let restored = ModuleSettings(defaults: defaults, usesSystemServices: false)
+        precondition(restored.rightIndicator == .remaining && restored.expansionHotkeyEnabled && !restored.visibilityHotkeyEnabled)
+        precondition(restored.leftIndicator == .memory && restored.horizontalClock && !restored.flipClock)
+        precondition(restored.miniIsland && restored.vinylArtwork && restored.dynamicBorder && !restored.showIdleIndicators)
+        precondition(restored.motion == .elastic && restored.glassEnabled && !restored.dynamicAccent && !restored.artworkGlow)
+        precondition(!restored.autoHide.matches(bundleID: "com.microsoft.Powerpoint", category: nil))
+        precondition(restored.autoHide.matches(bundleID: "extra", category: nil))
+        restored.autoHide.enabled = false
+        precondition(!restored.autoHide.matches(bundleID: "extra", category: nil))
         precondition(restored.visibleTabs == settings.visibleTabs)
         settings.compactContent = 2
         settings.reduceAnimations = true

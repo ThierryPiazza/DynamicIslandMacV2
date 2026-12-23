@@ -1,5 +1,17 @@
 # Verifica Zen → DynamicIsland
 
+## Recupero copertine 0.4.0
+
+- Durante la riproduzione in Zen il ponte già installato ha fornito un JPEG
+  da 320 × 179 per un video YouTube. Per un altro video sia l’URL della
+  copertina sia i dati immagine erano vuoti.
+- Nel secondo caso una prova con `ZenMediaProvider`, `NowPlayingInfo` e
+  `ArtworkFetcher` ha recuperato da YouTube la miniatura del video corrente,
+  ritagliata a 360 × 360. L’identità del video era invariata a fine richiesta.
+- Gli script 0.4.0 sono stati provati in JavaScriptCore con DOM e risposte HTTP
+  simulati. Resta da verificare la nuova estensione dentro Zen con l’interfaccia
+  dell’app aggiornata.
+
 ## Risultati ottenuti in questa sessione (2026-11-17)
 
 - Probe reale MediaRemote: Zen playing=true; titolo, durata, posizione presenti;
@@ -32,7 +44,7 @@ Seguire [installazione del ponte](../Extensions/ZenTimeline/README.md).
 Dal root del progetto, per l'osservatore (non stampa titolo o URL):
 
 ```sh
-xcrun swiftc DynamicIslandV2/System/ZenMediaSnapshot.swift DynamicIslandV2/System/ZenMediaProvider.swift DynamicIslandV2/Modules/NowPlaying/NowPlayingInfo.swift DynamicIslandV2/Core/NSImage+Resize.swift Tests/observe_zen_bridge.swift -o /tmp/observe-zen-bridge
+xcrun swiftc DynamicIslandV2/System/ZenMediaSnapshot.swift DynamicIslandV2/System/ZenMediaProvider.swift DynamicIslandV2/Modules/NowPlaying/NowPlayingInfo.swift DynamicIslandV2/Modules/NowPlaying/ArtworkFetcher.swift DynamicIslandV2/Core/NSImage+Resize.swift Tests/observe_zen_bridge.swift -o /tmp/observe-zen-bridge
 /tmp/observe-zen-bridge
 ```
 

@@ -20,6 +20,7 @@ private final class ClosableWindow: NSWindow {
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowManager: WindowManager?
+    @MainActor private lazy var mouseScroll = MouseScrollController()
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var helpWindow: NSWindow?
@@ -31,6 +32,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         setupMenuBar()
         windowManager = WindowManager()
         windowManager?.show()
+        mouseScroll.start(settings: .shared)
         setupStatsMenuBar()
         AppUpdater.shared.start()
     }
@@ -128,6 +130,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] enabled in
                 guard let self else { return }
+                SystemStatsMonitor.shared.setMenuVisible(enabled)
                 self.statsItems.forEach { NSStatusBar.system.removeStatusItem($0) }
                 self.statsItems.removeAll()
                 if enabled {
@@ -153,23 +156,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         for index in 0..<2 {
             let label = index == 0 ? "CPU" : "RAM"
             let button = statsItems[index].button
+            let tooltip = label + " " + values[index] + " — clicca per aprire Stats"
+            guard button?.toolTip != tooltip else { continue }
             button?.image = Self.statsImage(width: 28, rows: [
                 (label, 7, .medium), (values[index], 11, .bold)
             ])
             button?.imagePosition = .imageOnly
-            button?.toolTip = label + " " + values[index] + " — clicca per aprire Stats"
+            button?.toolTip = tooltip
             button?.setAccessibilityLabel(label + " " + values[index])
         }
         let download = "↓ " + Self.compactNetworkRate(stats.download)
         let upload = "↑ " + Self.compactNetworkRate(stats.upload)
         let network = statsItems[2].button
+        let description = "Download " + download + ", upload " + upload
+        network?.toolTip = "Download: " + SystemStatsSnapshot.rate(stats.download)
+            + "\nUpload: " + SystemStatsSnapshot.rate(stats.upload)
+        guard network?.accessibilityLabel() != description else { return }
         network?.image = Self.statsImage(width: 54, rows: [
             (download, 9, .medium), (upload, 9, .medium)
         ])
         network?.imagePosition = .imageOnly
-        network?.toolTip = "Download: " + SystemStatsSnapshot.rate(stats.download)
-            + "\nUpload: " + SystemStatsSnapshot.rate(stats.upload)
-        network?.setAccessibilityLabel("Download " + download + ", upload " + upload)
+        network?.setAccessibilityLabel(description)
     }
 
     private static func compactNetworkRate(_ value: Double?) -> String {
@@ -202,8 +209,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return image
     }
 
-    @objc private func openStats() {
-        windowManager?.notchState.expand(tab: .stats)
+    @MainActor @objc private func openStats() {
         windowManager?.notchState.switchTab(.stats)
     }
 

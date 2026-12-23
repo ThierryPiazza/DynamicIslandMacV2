@@ -5,6 +5,7 @@ import MediaRemoteAdapter
 @MainActor
 final class NowPlayingMonitor: ObservableObject {
     @Published var info = NowPlayingInfo()
+    private(set) var sourceIcon: NSImage?
     @Published private(set) var commandError: String?
     private let bridge = MediaRemoteBridge.shared
     private let system = SystemMediaProvider.shared
@@ -107,7 +108,7 @@ final class NowPlayingMonitor: ObservableObject {
         }
         hasSeenZenBridge = true
         // The data bridge never claims that macOS commands target this exact tab.
-        zenTrack = NowPlayingInfo(zen: track)
+        zenTrack = NowPlayingInfo(zen: track, previous: zenTrack)
         selectSource()
     }
 
@@ -182,16 +183,25 @@ final class NowPlayingMonitor: ObservableObject {
         let artworkChanged = snapshot.artworkURL != info.artworkURL
         var next = snapshot
         if !changed, !artworkChanged, !next.artworkIsAuthoritative, next.artwork == nil { next.artwork = info.artwork }
+        // Keep the icon separate so a late album cover can still replace it.
+        if next.sourceBundleID != info.sourceBundleID {
+            let id = next.sourceBundleID
+            sourceIcon = id.isEmpty ? nil : NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.icon
+                ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { NSWorkspace.shared.icon(forFile: $0.path) }
+        }
         self.route = route
         info = next
         if changed { commandError = nil }
-        if (changed || artworkChanged), next.hasContent, !next.artworkIsAuthoritative, snapshot.artwork == nil {
+        if (changed || artworkChanged), next.hasContent, !next.artworkIsAuthoritative, next.artwork == nil {
             let identity = next.contentIdentity
-            artworkFetcher.fetch(title: next.title, artist: next.artist, bundleID: next.sourceBundleID,
-                                 pageURL: next.pageURL, artworkURL: next.artworkURL) { [weak self] image in
-                guard let self, self.info.contentIdentity == identity, self.info.artworkURL == snapshot.artworkURL,
-                      !self.info.artworkIsAuthoritative, self.info.artwork == nil else { return }
-                self.info.artwork = image
+            let url = next.artworkURL
+            if case .zen = route {
+                // Let the add-on's first JPEG arrive before starting another download.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in
+                    self?.fetchMissingArtwork(identity: identity, url: url)
+                }
+            } else {
+                fetchMissingArtwork(identity: identity, url: url)
             }
         }
         endTimer?.invalidate()
@@ -207,6 +217,17 @@ final class NowPlayingMonitor: ObservableObject {
                 if case .browser = self.route { self.browserTrack = nil; self.browserObserver.pollSoon() }
                 self.selectSource()
             }
+        }
+    }
+
+    private func fetchMissingArtwork(identity: String, url: String) {
+        guard info.contentIdentity == identity, info.artworkURL == url,
+              !info.artworkIsAuthoritative, info.artwork == nil else { return }
+        artworkFetcher.fetch(title: info.title, artist: info.artist, bundleID: info.sourceBundleID,
+                             pageURL: info.pageURL, artworkURL: url) { [weak self] image in
+            guard let self, let image, self.info.contentIdentity == identity, self.info.artworkURL == url,
+                  !self.info.artworkIsAuthoritative, self.info.artwork == nil else { return }
+            self.info.artwork = image
         }
     }
 

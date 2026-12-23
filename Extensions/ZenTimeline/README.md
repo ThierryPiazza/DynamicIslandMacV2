@@ -1,4 +1,4 @@
-# Zen macOS Timeline Fix 0.3.0 — DynamicIsland bridge
+# Zen macOS Timeline Fix 0.4.0 — DynamicIsland bridge
 
 ## Scelta del collegamento
 
@@ -16,12 +16,12 @@ titolo presente, durata e posizione presenti, **copertina assente**. La preceden
 lettura documentata nello stesso progetto mancava anche di durata/posizione.
 Queste sono osservazioni puntuali: non certificano seek, cambi video o background.
 
-La versione 0.3.0 sostituisce il reinvio Media Session con:
+Dalla versione 0.3.0 i dati seguono questo percorso.
 
-`HTMLVideoElement → content.js → background.js → Native Messaging → host Swift → snapshot atomico → ZenMediaProvider → NowPlayingMonitor → NowPlayingView`
+`HTMLMediaElement → content.js → background.js → Native Messaging → host Swift → snapshot atomico → ZenMediaProvider → NowPlayingMonitor → NowPlayingView`
 
 Non cambia il playback e non riscrive i metadati del sito. Lo stato proviene dal
-video reale; Media Session fornisce solo testo/immagine, con poster/OG/Twitter come
+player audio o video. Media Session fornisce solo testo/immagine, con poster/OG/Twitter come
 alternative. La durata non finita diventa assenza di timeline, mai una durata
 inventata. I dati di immagini vengono ridimensionati a 320 px nel background e
 trasferiti in base64: l'app non deve risolvere URL `blob:` o autenticarsi nel sito.
@@ -38,11 +38,22 @@ più video suonano simultaneamente. Una misura oltre 10 s scade anche se l'host
 continua a ricevere duplicati. Dopo una sessione diretta, l'app non ripristina un
 vecchio snapshot Zen di macOS alla disconnessione del ponte.
 
-Cambio documento/elemento/URL/sorgente invalida l'identità del video e la copertina.
-Una pagina SPA che conserva l'immagine precedente la lascia nascosta finché il
-sito ne pubblica una diversa: può quindi apparire un placeholder anche quando due
-video hanno legittimamente la stessa immagine. L'assenza non avvia ricerche iTunes.
-Le risposte di download in ritardo non possono applicarsi al nuovo video.
+## Copertine dalla versione 0.4.0
+
+Il ponte prova fino a quattro URL pubblici e scarta i download conclusi dopo
+un cambio di contenuto. Su YouTube associa la miniatura all’ID del video anche
+quando cambia il player. Su YouTube Music dà la precedenza alla copertina
+dell’album. Sugli altri siti evita di riutilizzare le immagini rimaste nei
+metadati del contenuto precedente. Questo può escludere un’immagine condivisa
+da due brani.
+
+Se dopo 750 ms mancano ancora i dati immagine di YouTube, l’app può richiedere
+la miniatura a `i.ytimg.com` usando solo l’ID del video. Funziona anche con il
+ponte 0.3.0. L’app non esegue ricerche iTunes per Zen. In assenza di copertina
+mostra l’icona del browser.
+
+Chi usa già la versione 0.3.0 può mantenere l’host installato. Aggiornare
+l’app e ricaricare l’estensione e le schede multimediali come descritto sotto.
 
 ## Installazione locale di prova
 
@@ -60,12 +71,12 @@ temporaneamente, senza disabilitare i controlli di firma del browser.
 2. In Zen aprire `about:debugging#/runtime/this-firefox` → “Carica componente
    aggiuntivo temporaneo” e scegliere `manifest.json` qui, oppure l'XPI preparato.
    Rimuovere la vecchia versione temporanea se Zen segnala un ID duplicato.
-   Il nuovo permesso `nativeMessaging` serve per il collegamento locale;
+   Il permesso `nativeMessaging` serve per il collegamento locale;
    l'accesso HTTP(S) serve per video e immagini nelle pagine. Le schede private
    vengono escluse. Nessun dato viene inviato a servizi remoti dall'host.
 3. Ricaricare le pagine video già aperte per attivare il nuovo content script.
 4. Chiudere l'app installata e avviare la build di prova `Dynamic Island.app`
-   contenuta in `dist/ZenBridge-preview/`. In Impostazioni lasciare attivi Now
+   contenuta in `dist/Zen-0.4.0/`. In Impostazioni lasciare attivi Now
    Playing e “Rilevamento browser alternativo”. Il ponte funziona anche con
    lettura di sistema disattivata. Con altra app attiva in MediaRemote, quella
    sorgente mantiene precedenza; con Zen viene usato il ponte diretto.

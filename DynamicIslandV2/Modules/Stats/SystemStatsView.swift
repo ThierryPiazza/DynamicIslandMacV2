@@ -6,44 +6,94 @@ struct SystemStatsView: View {
 
     var body: some View {
         let stats = monitor.snapshot
-        HStack(alignment: .top, spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(spacing: 9) {
+            HStack(spacing: 10) {
+                trend("CPU", value: stats.cpu, history: stats.history, color: .cyan,
+                      caption: "Fino a 2 min · ogni 2 s")
+                trend("RAM", value: stats.memory, history: stats.memoryHistory, color: .mint,
+                      caption: String(format: "%.1f / %.1f GiB", stats.memoryUsed / 1073741824,
+                                      stats.memoryTotal / 1073741824))
+            }
+            VStack(spacing: 6) {
                 HStack {
-                    Label("CPU", systemImage: "cpu")
+                    Text("App più attive")
                     Spacer()
-                    Text(SystemStatsSnapshot.percent(stats.cpu)).monospacedDigit()
+                    Text("RAM").frame(width: 64, alignment: .trailing)
+                    Text("CPU").frame(width: 50, alignment: .trailing)
                 }
-                Chart(Array(stats.history.enumerated()), id: \.offset) { point in
-                    LineMark(x: .value("Campione", point.offset), y: .value("CPU", point.element * 100))
-                        .foregroundStyle(.cyan)
+                .foregroundStyle(.secondary)
+                if stats.topApps.isEmpty {
+                    Text("In attesa dei dati delle app…").foregroundStyle(.secondary)
+                        .frame(height: 57)
+                } else {
+                    ForEach(stats.topApps) { app in
+                        HStack {
+                            Text(app.name).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 2)
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: app.residentBytes), countStyle: .memory))
+                                .frame(width: 64, alignment: .trailing)
+                            Text(String(format: "%.1f%%", app.cpu * 100))
+                                .foregroundStyle(.cyan).frame(width: 50, alignment: .trailing)
+                        }
+                        .frame(height: 15)
+                    }
                 }
-                .chartYScale(domain: 0...100)
-                .chartXAxis(.hidden)
-                .chartYAxis(.hidden)
-                .frame(height: 45)
-                Text("Ultimi 2 minuti · aggiornamento ogni 2 s")
-                    .font(.system(size: 9)).foregroundStyle(.secondary)
             }
+            .frame(height: 78, alignment: .top)
+            .help("Processi principali delle app con interfaccia, ordinati per CPU. 100% equivale a un core. La RAM indica la memoria residente.")
             Divider()
-            VStack(alignment: .leading, spacing: 9) {
-                metric("RAM", symbol: "memorychip", value: SystemStatsSnapshot.percent(stats.memory))
-                metric("Download", symbol: "arrow.down", value: SystemStatsSnapshot.rate(stats.download))
-                metric("Upload", symbol: "arrow.up", value: SystemStatsSnapshot.rate(stats.upload))
-                metric("Batteria", symbol: stats.charging ? "battery.100.bolt" : "battery.100",
-                       value: stats.battery == nil ? "Non presente" : SystemStatsSnapshot.percent(stats.battery))
+            HStack {
+                Label(SystemStatsSnapshot.rate(stats.download), systemImage: "arrow.down")
+                Spacer()
+                Label(SystemStatsSnapshot.rate(stats.upload), systemImage: "arrow.up")
             }
+            HStack {
+                Label(stats.diskFree.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) + " liberi" } ?? "—",
+                      systemImage: "internaldrive")
+                Spacer()
+                Label(stats.battery == nil ? "Rete elettrica" : SystemStatsSnapshot.percent(stats.battery),
+                      systemImage: stats.charging ? "battery.100.bolt" : stats.battery == nil ? "powerplug" : "battery.100")
+            }
+            Text("Attivo da \(stats.uptimeMinutes / 60) h \(stats.uptimeMinutes % 60) min")
+                .font(.system(size: 10)).foregroundStyle(.secondary)
         }
+        .onAppear { monitor.setDetailsVisible(true) }
+        .onDisappear { monitor.setDetailsVisible(false) }
         .font(.system(size: 11, weight: .medium))
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
         .foregroundStyle(.white)
         .padding(.horizontal, 18)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
     }
 
-    private func metric(_ title: String, symbol: String, value: String) -> some View {
-        HStack {
-            Label(title, systemImage: symbol).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            Text(value).monospacedDigit()
+    private func trend(_ title: String, value: Double?, history: [Double], color: Color, caption: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).foregroundStyle(color)
+                Spacer()
+                Text(SystemStatsSnapshot.percent(value)).bold()
+            }
+            Chart(Array(history.enumerated()), id: \.offset) { point in
+                AreaMark(x: .value("Campione", point.offset), y: .value(title, point.element * 100))
+                    .foregroundStyle(LinearGradient(colors: [color.opacity(0.32), .clear],
+                                                     startPoint: .top, endPoint: .bottom))
+                if history.count == 1 {
+                    PointMark(x: .value("Campione", point.offset), y: .value(title, point.element * 100))
+                        .foregroundStyle(color)
+                }
+                LineMark(x: .value("Campione", point.offset), y: .value(title, point.element * 100))
+                    .foregroundStyle(color)
+            }
+            .chartYScale(domain: 0...100)
+            .chartXScale(domain: 0...max(1, history.count - 1))
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+            .frame(height: 36)
+            Text(caption).font(.system(size: 9)).foregroundStyle(.secondary)
         }
+        .padding(8)
+        .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
     }
 }

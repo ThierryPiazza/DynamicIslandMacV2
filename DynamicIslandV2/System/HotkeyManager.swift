@@ -1,47 +1,69 @@
 import Carbon
 import AppKit
 
-/// Hotkey globale via Carbon RegisterEventHotKey: non richiede permessi di
-/// Accessibility e non intercetta nessun altro evento — il sistema consegna
-/// solo la combinazione registrata (⌃⌥Spazio).
-final class HotkeyManager {
-    var onActivate: (() -> Void)?
+enum IslandHotkey: UInt32, CaseIterable {
+    case expansion = 1
+    case visibility = 2
 
-    private var hotKeyRef: EventHotKeyRef?
-    private var handlerRef: EventHandlerRef?
     private static let signature = OSType(0x444E4948) // "DNIH"
+    var eventID: EventHotKeyID { EventHotKeyID(signature: Self.signature, id: rawValue) }
+    var modifiers: UInt32 {
+        UInt32(controlKey | (self == .expansion ? optionKey : cmdKey))
+    }
 
-    func register() {
-        guard hotKeyRef == nil else { return }
-        unregister()
+    init?(eventID: EventHotKeyID) {
+        guard eventID.signature == Self.signature else { return nil }
+        self.init(rawValue: eventID.id)
+    }
+}
 
+/// Un solo gestore Carbon per le due combinazioni globali, senza permessi di accessibilità.
+final class HotkeyManager {
+    var onActivate: ((IslandHotkey) -> Void)?
+    private var registrations: [IslandHotkey: EventHotKeyRef] = [:]
+    private var handlerRef: EventHandlerRef?
+
+    /// Mantiene attive le scorciatoie già registrate anche se l'altra è occupata.
+    func configure(_ enabled: Set<IslandHotkey>) -> Set<IslandHotkey> {
+        for action in IslandHotkey.allCases where !enabled.contains(action) {
+            if let ref = registrations.removeValue(forKey: action) { UnregisterEventHotKey(ref) }
+        }
+        if !enabled.isEmpty && handlerRef == nil && !installHandler() { return enabled }
+
+        for action in enabled where registrations[action] == nil {
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(UInt32(kVK_Space), action.modifiers, action.eventID,
+                                             GetApplicationEventTarget(), 0, &ref)
+            if status == noErr { registrations[action] = ref }
+        }
+        if registrations.isEmpty, let handlerRef {
+            RemoveEventHandler(handlerRef)
+            self.handlerRef = nil
+        }
+        return enabled.subtracting(registrations.keys)
+    }
+
+    private func installHandler() -> Bool {
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
                                       eventKind: UInt32(kEventHotKeyPressed))
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-        let installed = InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in
-            guard let userData else { return noErr }
+        return InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
+            guard let event, let userData else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                           EventParamType(typeEventHotKeyID), nil,
+                                           MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard status == noErr, let action = IslandHotkey(eventID: id) else {
+                return OSStatus(eventNotHandledErr)
+            }
             let manager = Unmanaged<HotkeyManager>.fromOpaque(userData).takeUnretainedValue()
-            DispatchQueue.main.async { manager.onActivate?() }
+            DispatchQueue.main.async { [weak manager] in
+                guard let manager, manager.registrations[action] != nil else { return }
+                manager.onActivate?(action)
+            }
             return noErr
-        }, 1, &eventType, selfPtr, &handlerRef)
-
-        guard installed == noErr else { unregister(); return }
-
-        // ⌃⌥Spazio (kVK_Space = 49)
-        let hotKeyID = EventHotKeyID(signature: Self.signature, id: 1)
-        let registered = RegisterEventHotKey(UInt32(kVK_Space),
-                            UInt32(controlKey | optionKey),
-                            hotKeyID,
-                            GetApplicationEventTarget(),
-                            0,
-                            &hotKeyRef)
-        if registered != noErr { unregister() }
+        }, 1, &eventType, selfPtr, &handlerRef) == noErr
     }
 
-    func unregister() {
-        if let ref = hotKeyRef { UnregisterEventHotKey(ref); hotKeyRef = nil }
-        if let ref = handlerRef { RemoveEventHandler(ref); handlerRef = nil }
-    }
-
-    deinit { unregister() }
+    deinit { _ = configure([]) }
 }

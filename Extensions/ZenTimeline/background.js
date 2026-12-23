@@ -1,8 +1,8 @@
 /* Background polling keeps hidden playing tabs current without relying on their timers. */
 'use strict';
 const selection = new MediaSelection();
-let port = null, current = null, artworkKey = '', artworkData = '', imageGeneration = 0;
-let lastKey = '', lastSequence = -1, imagePending = false, lastImageAttempt = 0;
+let port = null, current = null, artworkKey = '', artworkData = '', resolvedURL = '';
+let lastKey = '', lastSequence = -1, imageRequest = null, lastImageAttempt = 0;
 const documents = new Map();
 function badge(text, title) {
   browser.browserAction.setBadgeText({text});
@@ -26,14 +26,14 @@ function send() {
   connect();
   if (!port) return;
   // Do not refresh sampledAt: the app expires a stuck content process.
-  const track = current ? {...current, artworkDataBase64: artworkData} : null;
+  let track = null;
+  if (current) {
+    const {artworkCandidates, videoID, ...fields} = current;
+    track = {...fields, artworkURL: resolvedURL || fields.artworkURL, artworkDataBase64: artworkData};
+  }
   try { port.postMessage({version: 1, track}); } catch { port = null; }
 }
-async function loadArtwork(url, generation) {
-  let encoded = '';
-  imagePending = true;
-  lastImageAttempt = Date.now();
-  const controller = new AbortController();
+async function downloadArtwork(url, controller) {
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     if (!/^https?:\/\//.test(url)) return;
@@ -48,26 +48,38 @@ async function loadArtwork(url, generation) {
       canvas.width = Math.max(1, Math.round(image.width * scale));
       canvas.height = Math.max(1, Math.round(image.height * scale));
       canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-      encoded = canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+      return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
     } finally { image.close(); }
-  } catch { /* Missing/private/blocked images remain a placeholder. */ }
-  finally {
-    clearTimeout(timeout);
-    if (generation === imageGeneration) { imagePending = false; artworkData = encoded; send(); }
+  } catch { /* Try the next public image. */ }
+  finally { clearTimeout(timeout); }
+}
+async function loadArtwork(urls) {
+  lastImageAttempt = Date.now();
+  for (const url of urls) {
+    const request = imageRequest = new AbortController();
+    const encoded = await downloadArtwork(url, request);
+    if (request !== imageRequest) return; // Another track owns the player now.
+    imageRequest = null;
+    if (encoded) {
+      resolvedURL = url;
+      artworkData = encoded;
+      send();
+      return;
+    }
   }
 }
 function publish(track) {
   current = track;
-  const key = track ? `${track.identity}|${track.artworkURL}` : '';
+  const key = track ? JSON.stringify([track.videoID || track.identity, track.artworkURL]) : '';
   if (key !== artworkKey) {
     artworkKey = key;
-    artworkData = '';
-    imagePending = false;
-    const generation = ++imageGeneration;
-    if (track?.artworkURL) void loadArtwork(track.artworkURL, generation);
+    artworkData = resolvedURL = '';
+    imageRequest?.abort();
+    imageRequest = null;
+    lastImageAttempt = 0;
   }
-  if (track?.artworkURL && !artworkData && !imagePending && Date.now() - lastImageAttempt > 10000) {
-    void loadArtwork(track.artworkURL, imageGeneration);
+  if (track?.artworkURL && !artworkData && !imageRequest && Date.now() - lastImageAttempt > 10000) {
+    void loadArtwork(track.artworkCandidates || [track.artworkURL]);
   }
   send();
 }

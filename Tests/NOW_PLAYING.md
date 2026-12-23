@@ -57,7 +57,7 @@ The vendored dependency and upstream revision are documented in
 
 ## Zen direct bridge
 
-The optional v0.3.0 extension now has a Native Messaging data path, independent of
+The optional v0.4.0 extension has a Native Messaging data path, independent of
 MediaRemote fields. See [architecture and setup](../Extensions/ZenTimeline/README.md)
 and [integration results / outstanding live matrix](ZEN_INTEGRATION.md). The
 2026-11-17 follow-up system probe had duration and position but no artwork;

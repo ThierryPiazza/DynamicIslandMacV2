@@ -6,11 +6,15 @@ L’interfaccia passa da una vista compatta, che mostra le attività in corso, a
 
 ## Come funziona
 
-Apri l’isola con un clic oppure configura l’apertura al passaggio del mouse nelle impostazioni. Puoi anche utilizzare la scorciatoia **Control + Option + Spazio**, quando abilitata.
+Apri l’isola con un clic oppure configura l’apertura al passaggio del mouse nelle impostazioni. Premi **Control + Option + Spazio** per espandere o richiudere l’isola e **Control + Command + Spazio** per nasconderla del tutto o ripristinarla. Puoi attivare le due scorciatoie separatamente in Impostazioni → Generali.
 
 Una volta aperta, seleziona una delle schede per accedere alle sue funzioni. Puoi scegliere quali schede mostrare, modificarne l’ordine e impostare quella da aprire automaticamente.
 
 ## Funzionalità
+
+### Scorrimento del mouse
+
+In **Impostazioni → Generali** puoi attivare **Inverti scorrimento del mouse**. L’opzione inverte entrambi gli assi della rotellina a scatti in tutte le app mentre Dynamic Island è in esecuzione. I gesti del trackpad, l’inerzia e i dispositivi che inviano scorrimento continuo mantengono il verso originale. Se macOS richiede un’autorizzazione, apri **Privacy e sicurezza → Accessibilità** e abilita Dynamic Island.
 
 ### Musica e contenuti multimediali
 

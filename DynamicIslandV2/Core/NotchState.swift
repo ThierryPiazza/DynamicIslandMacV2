@@ -65,6 +65,7 @@ class NotchState: ObservableObject {
     @Published var isChoosingShelfDestination = false
     @Published var isShowingShelfActions = false
     @Published var displayState: NotchDisplayState = .compact
+    @Published var isSuspended = false
     @Published var isDragging = false
     var isEditingNotes = false
     var isPresentingNotesPopover = false
@@ -78,7 +79,9 @@ class NotchState: ObservableObject {
     private let destinationExtraHeight: CGFloat = 180
 
     var expandedContentHeight: CGFloat {
-        expandedPaddingBottom + (displayState == .expanded(tab: .files) || (displayState == .expanded(tab: .shelf) && (isChoosingShelfDestination || isShowingShelfActions)) ? destinationExtraHeight : 0)
+        if displayState == .expanded(tab: .stats) { return expandedPaddingBottom + 170 }
+        let shelfExpanded = displayState == .expanded(tab: .shelf) && (isChoosingShelfDestination || isShowingShelfActions)
+        return expandedPaddingBottom + (displayState == .expanded(tab: .files) || shelfExpanded ? destinationExtraHeight : 0)
     }
 
     /// Estensione orizzontale (sinistra + destra) del frame compatto.
@@ -87,20 +90,13 @@ class NotchState: ObservableObject {
     static let compactPaddingH:   CGFloat = 42
     /// Bordo visibile sotto il notch hardware, compresa la barra di progresso.
     static let compactVisibleExtension: CGFloat = 5
-    /// Include il bordo visibile e lo spazio per lo zoom al passaggio del mouse.
-    static let compactBelowNotch: CGFloat = compactVisibleExtension + 4
-
-
     func updateGeometry(_ geo: NotchGeometry) { geometry = geo }
 
     /// Il panel resta SEMPRE alla dimensione espansa: l'apertura/chiusura anima solo
     /// la forma nera dentro SwiftUI, senza ridimensionare la NSWindow (che è la causa
     /// principale di scatti/lag). Le aree trasparenti sono escluse dall'hit testing.
     func currentFrame(for geo: NotchGeometry) -> CGRect {
-        var maximum = frame(for: .expanded(tab: .nowPlaying), geo: geo)
-        maximum.origin.y -= destinationExtraHeight
-        maximum.size.height += destinationExtraHeight
-        return maximum
+        expandedFrame(geo, bottom: expandedPaddingBottom + destinationExtraHeight)
     }
 
     /// Geometria pubblicata dalla stessa view che disegna l'isola compatta.
@@ -125,12 +121,14 @@ class NotchState: ObservableObject {
     // MARK: - Transitions
 
     func expand(tab: ExpandedTab? = nil) {
+        guard !isSuspended else { return }
         guard case .compact = displayState else { return }
         let target = tab ?? settings.lastTab
         displayState = .expanded(tab: target)
     }
 
     func showDropZone() {
+        guard !isSuspended else { return }
         displayState = .expanded(tab: .shelf)
     }
 
@@ -144,7 +142,7 @@ class NotchState: ObservableObject {
            editor.isEditable { return }
         // Only suspend auto-close while macOS may be presenting an access dialog.
         if displayState == .expanded(tab: .files), isFileDialogActive { return }
-        let expandedFrame = frame(for: displayState, geo: geo)
+        let expandedFrame = expandedFrame(geo, bottom: expandedContentHeight)
         let mouse = NSEvent.mouseLocation
         // Controlla la forma reale del notch (arrotondata), non il semplice rettangolo:
         // il mouse negli angoli trasparenti NON conta come "dentro".
@@ -181,6 +179,7 @@ class NotchState: ObservableObject {
     }
 
     func switchTab(_ tab: ExpandedTab) {
+        guard !isSuspended else { return }
         displayState = .expanded(tab: tab)
         settings.lastTab = tab
     }
@@ -202,29 +201,8 @@ class NotchState: ObservableObject {
 
 // MARK: - Frames
 
-    private func frame(for state: NotchDisplayState, geo: NotchGeometry) -> CGRect {
-        switch state {
-        case .compact:
-            // Il frame si estende di compactPaddingH a sinistra e a destra del notch hardware
-            // (per i pill art/bars visibili ai lati) e di compactBelowNotch verso il basso
-            // (per la semisfera hover). La forma nera in NotchView copre SOLO geo.frame,
-            // quindi i bordi estesi sono trasparenti.
-            let pH  = Self.compactPaddingH
-            let ext = Self.compactBelowNotch
-            return CGRect(
-                x: geo.frame.minX  - pH,
-                y: geo.frame.minY  - ext,
-                width:  geo.frame.width  + pH * 2,
-                height: geo.frame.height + ext
-            )
-        case .expanded(let tab):
-            let bottom = expandedPaddingBottom + (tab == .files || (tab == .shelf && (isChoosingShelfDestination || isShowingShelfActions)) ? destinationExtraHeight : 0)
-            return CGRect(
-                x: geo.frame.minX - expandedPaddingH,
-                y: geo.frame.minY - bottom,
-                width: geo.frame.width + expandedPaddingH * 2,
-                height: geo.frame.height + bottom
-            )
-        }
+    private func expandedFrame(_ geo: NotchGeometry, bottom: CGFloat) -> CGRect {
+        CGRect(x: geo.frame.minX - expandedPaddingH, y: geo.frame.minY - bottom,
+               width: geo.frame.width + expandedPaddingH * 2, height: geo.frame.height + bottom)
     }
 }

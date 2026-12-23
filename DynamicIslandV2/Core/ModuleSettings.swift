@@ -3,6 +3,79 @@ import Combine
 import SwiftUI
 import AppKit
 
+enum CompactIndicator: String, CaseIterable {
+    case artwork, wave, clock, battery, remaining, cpu, memory, off
+
+    var title: String {
+        switch self {
+        case .artwork: "Copertina"
+        case .wave: "Onda"
+        case .clock: "Orario"
+        case .battery: "Batteria"
+        case .remaining: "Tempo rimanente"
+        case .cpu: "Uso CPU"
+        case .memory: "Uso RAM"
+        case .off: "Niente"
+        }
+    }
+
+    var requiresPlayback: Bool {
+        self == .artwork || self == .wave || self == .remaining
+    }
+
+    func sideWidth(mini: Bool, horizontalClock: Bool) -> CGFloat {
+        switch self {
+        case .off: 0
+        case .clock where horizontalClock: mini ? 54 : 64
+        case .clock: mini ? 30 : 36
+        case .wave, .artwork: mini ? 32 : NotchState.compactPaddingH
+        case .remaining: mini ? 56 : 65
+        case .battery, .cpu, .memory: mini ? 42 : 68
+        }
+    }
+}
+
+enum IslandMotion: String, CaseIterable {
+    case smooth, elastic, fast, minimal
+
+    var title: String {
+        switch self {
+        case .smooth: "Fluida"
+        case .elastic: "Elastica"
+        case .fast: "Veloce"
+        case .minimal: "Minimale"
+        }
+    }
+
+    func animation(_ standard: Animation) -> Animation {
+        switch self {
+        case .smooth: standard
+        case .elastic: .spring(duration: 0.46, bounce: 0.28)
+        case .fast: standard.speed(1.65)
+        case .minimal: .easeOut(duration: 0.12)
+        }
+    }
+}
+
+struct AutoHideRules: Codable, Equatable {
+    var enabled = true
+    var games = true
+    var presentations = true
+    // Bundle identifier → hide in full screen. Explicit rules take priority.
+    var overrides: [String: Bool] = [:]
+
+    func matches(bundleID: String, category: String?) -> Bool {
+        guard enabled else { return false }
+        if let choice = overrides[bundleID] { return choice }
+        if presentations && ["com.apple.iWork.Keynote", "com.microsoft.Powerpoint"].contains(bundleID) {
+            return true
+        }
+        guard games, let category else { return false }
+        return category == "public.app-category.games" ||
+            (category.hasPrefix("public.app-category.") && category.hasSuffix("-games"))
+    }
+}
+
 final class ModuleSettings: ObservableObject {
     static let shared = ModuleSettings()
     private let defaults: UserDefaults
@@ -36,7 +109,27 @@ final class ModuleSettings: ObservableObject {
     @Published var accentColorIndex: Int         = 0     { didSet { save() } }
 
     @Published var reduceAnimations = false { didSet { save() } }
-    @Published var compactArtwork = true { didSet { save() } }
+    @Published var leftIndicator = CompactIndicator.artwork { didSet { save() } }
+    @Published var rightIndicator = CompactIndicator.wave { didSet { save() } }
+    @Published var showIdleIndicators = true { didSet { save() } }
+    @Published var horizontalClock = false { didSet { save() } }
+    @Published var flipClock = true { didSet { save() } }
+    @Published var vinylArtwork = false { didSet { save() } }
+    @Published var dynamicBorder = false { didSet { save() } }
+    @Published var miniIsland = false { didSet { save() } }
+    @Published var motion = IslandMotion.smooth {
+        didSet { if !isLoading { defaults.set(motion.rawValue, forKey: "mod.motion") } }
+    }
+    @Published var autoHide = AutoHideRules() {
+        didSet {
+            if !isLoading, let data = try? JSONEncoder().encode(autoHide) {
+                defaults.set(data, forKey: "mod.autoHide")
+            }
+        }
+    }
+    @Published var dynamicAccent = true { didSet { save() } }
+    @Published var artworkGlow = true { didSet { save() } }
+    @Published var glassEnabled = false { didSet { save() } }
     @Published var compactTitle = true { didSet { save() } }
     /// 0 automatico, 1 musica prioritaria, 2 attività prioritarie, 3 nessun contenuto.
     @Published var compactContent = 0 { didSet { save() } }
@@ -44,11 +137,25 @@ final class ModuleSettings: ObservableObject {
     // Playback progress remains visible even when artwork and music bars are hidden.
     var showsCompactProgress: Bool { compactContent != 3 }
     var showsCompactMusic: Bool { showsCompactProgress && compactSideViewsEnabled }
+    var usesCoverClock: Bool {
+        showsCompactMusic && !horizontalClock && (leftIndicator == .clock || rightIndicator == .clock)
+    }
+
+    func visibleIndicator(_ indicator: CompactIndicator, playing: Bool) -> CompactIndicator {
+        guard showsCompactMusic, playing || (showIdleIndicators && !indicator.requiresPlayback) else { return .off }
+        return indicator
+    }
+
     func showsCompactActivity(musicPlaying: Bool) -> Bool {
         compactContent != 3 && compactActivitiesEnabled && !(compactContent == 1 && musicPlaying && showsCompactProgress)
     }
 
     func resetAppearance() {
+        dynamicBorder = false
+        vinylArtwork = false
+        dynamicAccent = true
+        artworkGlow = true
+        glassEnabled = false
         notchOpacity = 1
         accentColorIndex = 0
         customAccentRGB = []
@@ -82,14 +189,17 @@ final class ModuleSettings: ObservableObject {
 
     // ── Schermo ──────────────────────────────────────────────────────────────
     /// CGDirectDisplayID dello schermo scelto per il notch; 0 = automatico
-    /// (display integrato con notch fisico, altrimenti schermo principale).
+    /// (desktop più largo, con preferenza per il principale a parità di larghezza).
     @Published var preferredDisplayID: Int = 0 { didSet { save() } }
 
     // ── Sistema ──────────────────────────────────────────────────────────────
-    /// Hotkey globale ⌃⌥Spazio per aprire/chiudere l'island.
+    @Published var invertMouseScroll = false { didSet { save() } }
+    @Published var mouseScrollUnavailable = false
+    @Published var expansionHotkeyEnabled = true { didSet { save() } }
+    @Published var visibilityHotkeyEnabled = true { didSet { save() } }
+    @Published var unavailableHotkeys: Set<IslandHotkey> = []
     @Published var replaceEditedOriginal = false
     @Published var statsMenuBarEnabled = true { didSet { save() } }
-    @Published var hotkeyEnabled: Bool = true { didSet { save() } }
     /// Mantieni i file della shelf tra un riavvio e l'altro dell'app.
     @Published var shelfPersistenceEnabled: Bool = true { didSet { save() } }
 
@@ -150,7 +260,20 @@ final class ModuleSettings: ObservableObject {
         }
         persist(customAccentRGB, forKey: "mod.customAccentRGB")
         persist(reduceAnimations, forKey: "mod.reduceAnimations")
-        persist(compactArtwork, forKey: "mod.compactArtwork")
+        persist(dynamicAccent, forKey: "mod.dynamicAccent")
+        persist(artworkGlow, forKey: "mod.artworkGlow")
+        persist(glassEnabled, forKey: "mod.glassEnabled")
+        persist(invertMouseScroll, forKey: "mod.invertMouseScroll")
+        persist(expansionHotkeyEnabled, forKey: "mod.expansionHotkey")
+        persist(visibilityHotkeyEnabled, forKey: "mod.visibilityHotkey")
+        persist(leftIndicator.rawValue, forKey: "mod.leftIndicator")
+        persist(rightIndicator.rawValue, forKey: "mod.rightIndicator")
+        persist(showIdleIndicators, forKey: "mod.showIdleIndicators")
+        persist(horizontalClock, forKey: "mod.horizontalClock")
+        persist(flipClock, forKey: "mod.flipClock")
+        persist(vinylArtwork, forKey: "mod.vinylArtwork")
+        persist(dynamicBorder, forKey: "mod.dynamicBorder")
+        persist(miniIsland, forKey: "mod.miniIsland")
         persist(compactTitle, forKey: "mod.compactTitle")
         persist(compactContent, forKey: "mod.compactContent")
         persist(compactActivitiesEnabled, forKey: "mod.compactActivities")
@@ -170,7 +293,6 @@ final class ModuleSettings: ObservableObject {
         persist(launchAtLogin,           forKey: "mod.launchAtLogin")
         persist(preferredDisplayID,      forKey: "mod.preferredDisplay")
         persist(statsMenuBarEnabled, forKey: "mod.statsMenuBar")
-        persist(hotkeyEnabled,           forKey: "mod.hotkey")
         persist(shelfPersistenceEnabled, forKey: "mod.shelfPersistence")
         persist(outputDirectory.path,    forKey: "mod.outputDirectory")
     }
@@ -192,7 +314,28 @@ final class ModuleSettings: ObservableObject {
         let rgb = d.array(forKey: "mod.customAccentRGB") as? [Double] ?? []
         customAccentRGB = rgb.count == 3 && rgb.allSatisfy({ $0.isFinite && (0...1).contains($0) }) ? rgb : []
         reduceAnimations = bool("mod.reduceAnimations", default: false)
-        compactArtwork = bool("mod.compactArtwork", default: true)
+        leftIndicator = CompactIndicator(rawValue: d.string(forKey: "mod.leftIndicator") ?? "")
+            ?? (bool("mod.compactArtwork", default: true) ? .artwork : .off)
+        rightIndicator = CompactIndicator(rawValue: d.string(forKey: "mod.rightIndicator") ?? d.string(forKey: "mod.musicIndicator") ?? "")
+            ?? (d.bool(forKey: "mod.compactClock") ? .clock : .wave)
+        motion = IslandMotion(rawValue: d.string(forKey: "mod.motion") ?? "") ?? .smooth
+        dynamicAccent = bool("mod.dynamicAccent", default: true)
+        artworkGlow = bool("mod.artworkGlow", default: true)
+        glassEnabled = d.bool(forKey: "mod.glassEnabled")
+        if let data = d.data(forKey: "mod.autoHide"),
+           let rules = try? JSONDecoder().decode(AutoHideRules.self, from: data) {
+            autoHide = rules
+        }
+        invertMouseScroll = bool("mod.invertMouseScroll", default: false)
+        let legacyHotkeyEnabled = bool("mod.hotkey", default: true)
+        expansionHotkeyEnabled = bool("mod.expansionHotkey", default: legacyHotkeyEnabled)
+        visibilityHotkeyEnabled = bool("mod.visibilityHotkey", default: legacyHotkeyEnabled)
+        showIdleIndicators = bool("mod.showIdleIndicators", default: true)
+        horizontalClock = bool("mod.horizontalClock", default: false)
+        flipClock = bool("mod.flipClock", default: true)
+        vinylArtwork = bool("mod.vinylArtwork", default: false)
+        dynamicBorder = bool("mod.dynamicBorder", default: false)
+        miniIsland = bool("mod.miniIsland", default: false)
         compactTitle = bool("mod.compactTitle", default: true)
         compactContent = d.integer(forKey: "mod.compactContent")
         if !(0...3).contains(compactContent) { compactContent = 0 }
@@ -214,7 +357,6 @@ final class ModuleSettings: ObservableObject {
         hoverDelay              = d.object(forKey: "mod.hoverDelay")      != nil ? d.double(forKey: "mod.hoverDelay")       : 0.4
         launchAtLogin           = usesSystemServices ? LaunchAtLoginManager.shared.isEnabled : bool("mod.launchAtLogin", default: false)
         preferredDisplayID      = d.object(forKey: "mod.preferredDisplay") != nil ? d.integer(forKey: "mod.preferredDisplay") : 0
-        hotkeyEnabled           = bool("mod.hotkey",           default: true)
         shelfPersistenceEnabled = bool("mod.shelfPersistence", default: true)
         notchOpacity = notchOpacity.isFinite ? min(1, max(0.3, notchOpacity)) : 1
         hoverDelay = hoverDelay.isFinite ? min(1, max(0.2, hoverDelay)) : 0.4

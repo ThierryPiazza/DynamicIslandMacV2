@@ -13,6 +13,15 @@ struct HelpView: View {
                 helpItem(icon: "music.note", title: "Now Playing",
                          text: "Legge titolo, artista e copertina dal Now Playing di macOS per i player che lo supportano. Nelle impostazioni puoi vedere lo stato della lettura generica. Se non è disponibile, usa gli osservatori Music/Spotify e i browser compatibili. Il browser richiede i permessi di automazione e JavaScript da Apple Events: vengono rilevati audio/video e Media Session anche su siti non predefiniti. I controlli non disponibili restano disabilitati.")
 
+                helpItem(icon: "waveform", title: "Musica e aspetto",
+                         text: "In Contenuti scegli separatamente cosa vedere a sinistra e a destra, anche senza musica. Puoi ridurre le dimensioni con Mini Island e scegliere tra orologio verticale e affiancato. Flip Clock anima il cambio delle cifre. In Aspetto puoi attivare il vinile e il bordo animato con i colori della copertina. In Comportamento trovi le quattro animazioni.")
+
+                helpItem(icon: "rectangle.on.rectangle.slash", title: "Visibilità",
+                         text: "In Comportamento puoi nascondere l’Island quando un gioco, Keynote o PowerPoint occupa tutto lo schermo. Browser e lettori video restano visibili. Aggiungi un’app per scegliere Mostra o Nascondi. Premi ⌃⌥Spazio per espandere o richiudere l’Island e ⌃⌘Spazio per nasconderla o ripristinarla. In Generali puoi attivare le due scorciatoie separatamente.")
+
+                helpItem(icon: "chart.xyaxis.line", title: "Stats",
+                         text: "I grafici mostrano CPU e RAM per un massimo di due minuti. La classifica confronta i processi principali delle app con interfaccia. Il 100% corrisponde a un core. I processi secondari, come quelli delle schede del browser, sono esclusi.")
+
                 helpItem(icon: "tray.full", title: "Shelf",
                          text: "Una mensola per i file: trascinali sul notch, poi trascinali fuori dove ti servono. Con il tasto destro puoi rinominare il file originale, copiare il percorso, creare uno ZIP o salvare una copia PNG ridimensionata (512, 1024 o 1920 px di lato massimo). ZIP e immagini vengono aggiunti alla Shelf e salvati nella cartella di output; gli originali non vengono sovrascritti.")
 

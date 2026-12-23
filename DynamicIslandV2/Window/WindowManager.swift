@@ -14,6 +14,10 @@ class WindowManager {
     private let dragProximity      = DragProximityMonitor()
     private let settings           = ModuleSettings.shared
     private let hotkey             = HotkeyManager()
+    private let automaticVisibility = AutomaticVisibility()
+    private var manuallyHidden = false
+    private var automaticallyHidden = false
+    private var revealedDuringFullScreen = false
     /// Auto-chiusura dell'island 5s dopo l'apertura via hotkey.
     private var hotkeyCollapseTask: DispatchWorkItem?
 
@@ -63,38 +67,89 @@ class WindowManager {
                 self?.notchState.isFileDialogActive = choosing
             }.store(in: &cancellables)
         setupHotkey()
+        automaticVisibility.start(state: notchState, settings: settings) { [weak self] hidden in
+            guard let self else { return }
+            self.automaticallyHidden = hidden
+            if !hidden { self.revealedDuringFullScreen = false }
+            self.updateVisibility()
+        }
         observeDisplayPreference()
     }
 
-    // MARK: - Hotkey globale (⌃⌥Spazio)
+    // MARK: - Scorciatoie globali
 
     private func setupHotkey() {
-        hotkey.onActivate = { [weak self] in
+        hotkey.onActivate = { [weak self] action in
             guard let self else { return }
             self.hotkeyCollapseTask?.cancel()
-            if self.notchState.displayState.isExpanded {
-                self.notchState.collapse()
-            } else {
-                if self.settings.showsCompactActivity(musicPlaying: self.nowPlayingMonitor.info.isActivelyPlaying) {
-                    self.activities.openCurrent(in: self.notchState)
-                } else { self.notchState.expand() }
-                // Richiudi da solo dopo 5s, ma solo se il mouse non è sopra
-                // l'island (collapseIfNotHovered controlla la forma reale).
-                let task = DispatchWorkItem { [weak self] in
-                    self?.notchState.collapseIfNotHovered()
+            switch action {
+            case .expansion:
+                self.toggleExpansion()
+            case .visibility:
+                if self.automaticallyHidden {
+                    self.revealedDuringFullScreen = self.notchState.isSuspended
+                    self.manuallyHidden = false
+                } else {
+                    self.manuallyHidden.toggle()
                 }
-                self.hotkeyCollapseTask = task
-                DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: task)
+                self.updateVisibility()
             }
         }
-        if settings.hotkeyEnabled { hotkey.register() }
-        settings.$hotkeyEnabled
-            .dropFirst()
+        settings.$expansionHotkeyEnabled.combineLatest(settings.$visibilityHotkeyEnabled)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] enabled in
-                enabled ? self?.hotkey.register() : self?.hotkey.unregister()
+            .sink { [weak self] expansion, visibility in
+                guard let self else { return }
+                var enabled: Set<IslandHotkey> = []
+                if expansion { enabled.insert(.expansion) }
+                if visibility { enabled.insert(.visibility) }
+                let unavailable = self.hotkey.configure(enabled)
+                self.settings.unavailableHotkeys = unavailable
+                // Evita di lasciare l'Island nascosta senza un comando per ripristinarla.
+                if !visibility || unavailable.contains(.visibility) {
+                    self.manuallyHidden = false
+                    self.revealedDuringFullScreen = false
+                    self.updateVisibility()
+                }
             }
             .store(in: &cancellables)
+    }
+
+    private func toggleExpansion() {
+        guard !notchState.isSuspended else { return }
+        if notchState.displayState.isExpanded {
+            notchState.collapse()
+            return
+        }
+        if settings.showsCompactActivity(musicPlaying: nowPlayingMonitor.info.isActivelyPlaying) {
+            activities.openCurrent(in: notchState)
+        } else {
+            notchState.expand()
+        }
+        let task = DispatchWorkItem { [weak self] in
+            self?.notchState.collapseIfNotHovered()
+        }
+        hotkeyCollapseTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: task)
+    }
+
+    private func updateVisibility() {
+        let suspended = manuallyHidden || (automaticallyHidden && !revealedDuringFullScreen)
+        guard let panel, notchState.isSuspended != suspended else { return }
+        notchState.isSuspended = suspended
+        if suspended {
+            hotkeyCollapseTask?.cancel()
+            dragProximity.stop()
+            resetSwipe()
+            scrollBelongsToActionFiles = false
+            notchState.isDragging = false
+            notchState.collapse()
+            panel.ignoresMouseEvents = true
+            panel.orderOut(nil)
+        } else {
+            dragProximity.start()
+            updateMouseInteractivity()
+            panel.orderFrontRegardless()
+        }
     }
 
     // MARK: - Schermo preferito
@@ -137,10 +192,11 @@ class WindowManager {
     }
 
     private func updateMouseInteractivity() {
-        guard let p = panel else { return }
+        guard !notchState.isSuspended, let p = panel else { return }
         // File access can trigger macOS permission dialogs; never cover them with a screen-saver-level window.
         if !notchState.isDragging {
-            p.level = notchState.displayState == .expanded(tab: .files) ? .floating : .screenSaver
+            let level: NSWindow.Level = notchState.displayState == .expanded(tab: .files) ? .floating : .screenSaver
+            if p.level != level { p.level = level }
         }
 
         // Durante drag il panel deve ricevere tutti gli eventi (drop target).
@@ -161,6 +217,7 @@ class WindowManager {
             self?.notchState.displayState.isExpanded ?? false
         }
         dragProximity.onDragNearNotch = { [weak self] in
+            guard self?.notchState.isSuspended == false else { return }
             // Il drag manager di macOS cerca destinazioni solo in finestre SOTTO
             // kCGDraggingWindowLevel (500). Abbassiamo il livello temporaneamente
             // così il nostro panel viene trovato come drop target.
@@ -190,6 +247,7 @@ class WindowManager {
     }
 
     private func handleScrollEvent(_ event: NSEvent) {
+        guard !notchState.isSuspended else { return }
         // Solo gesti trackpad (phase settato); ignora mouse wheel fisico
         guard event.phase != [] else { return }
 
@@ -249,25 +307,17 @@ class WindowManager {
         guard swipeAxis == .horizontal else { return }
 
         let threshold: CGFloat = 35
-        if swipeAccumulated > threshold {
-            swipeFired = true
-            DispatchQueue.main.async {
-                if case .compact = self.notchState.displayState {
-                    self.notchState.lastSwipe = .left
-                    self.nowPlayingMonitor.prevTrack()
-                } else {
-                    self.notchState.switchToAdjacentTab(direction: .left)
-                }
-            }
-        } else if swipeAccumulated < -threshold {
-            swipeFired = true
-            DispatchQueue.main.async {
-                if case .compact = self.notchState.displayState {
-                    self.notchState.lastSwipe = .right
-                    self.nowPlayingMonitor.nextTrack()
-                } else {
-                    self.notchState.switchToAdjacentTab(direction: .right)
-                }
+        guard abs(swipeAccumulated) > threshold else { return }
+        let direction: SwipeDirection = swipeAccumulated > 0 ? .left : .right
+        swipeFired = true
+        DispatchQueue.main.async {
+            guard !self.notchState.isSuspended else { return }
+            if case .compact = self.notchState.displayState {
+                self.notchState.lastSwipe = direction
+                if direction == .left { self.nowPlayingMonitor.prevTrack() }
+                else { self.nowPlayingMonitor.nextTrack() }
+            } else {
+                self.notchState.switchToAdjacentTab(direction: direction)
             }
         }
     }
@@ -301,11 +351,10 @@ class WindowManager {
     }
 
     private func repositionPanel() {
-        // detectPreferred rispetta lo schermo scelto nelle impostazioni; se quel display
-        // viene scollegato fa fallback sul display integrato con notch o sul principale.
         guard let geometry = NotchGeometry.detectPreferred(), let p = panel else { return }
         notchState.updateGeometry(geometry)
         // Sposta il panel sullo schermo giusto e aggiorna la geometria
         p.setFrame(notchState.currentFrame(for: geometry), display: true)
+        updateMouseInteractivity()
     }
 }

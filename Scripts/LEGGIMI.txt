@@ -15,6 +15,10 @@ Al primo utilizzo di alcune funzioni macOS può chiedere accesso a Download,
 Documenti, Promemoria o il controllo di altre app. Questi permessi sono personali.
 Se vengono negati, le altre funzioni restano utilizzabili.
 
+In Impostazioni → Generali puoi invertire la rotellina a scatti in tutte le app.
+L’opzione è disattivata inizialmente e lascia invariato il trackpad.
+Se richiesto, abilita Dynamic Island in Privacy e sicurezza → Accessibilità.
+
 Per sincronizzare le checklist sull’iPhone, collega una checklist a Promemoria,
 scegli il tuo account iCloud e usa lo stesso account sul tuo iPhone.
 Abilita le notifiche di Promemoria per ricevere gli avvisi.
