@@ -175,6 +175,19 @@ struct AppearanceSettingsView: View {
     .background(settings.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
   }
 
+  private static func sampleCover(symbol: String, mini: Bool = false) -> some View {
+    ZStack {
+      LinearGradient(colors: [.cyan, .indigo, .pink], startPoint: .topLeading, endPoint: .bottomTrailing)
+      Image(systemName: symbol).foregroundStyle(.white).font(.system(size: mini ? 11 : 14, weight: .medium))
+    }
+  }
+
+  @MainActor private static let previewRecord: NSImage = {
+    let renderer = ImageRenderer(content: sampleCover(symbol: "record.circle").frame(width: 22, height: 22))
+    renderer.scale = 2
+    return renderer.nsImage ?? NSImage(size: NSSize(width: 22, height: 22))
+  }()
+
   @ViewBuilder
   private func sampleIndicator(_ kind: CompactIndicator, tint: Color) -> some View {
     let mini = settings.miniIsland
@@ -183,14 +196,15 @@ struct AppearanceSettingsView: View {
     case .artwork:
       let size: CGFloat = mini ? 17 : 22
       let shape = RoundedRectangle(cornerRadius: settings.vinylArtwork ? size / 2 : 6)
-      ZStack {
-        LinearGradient(colors: [.cyan, .indigo, .pink], startPoint: .topLeading, endPoint: .bottomTrailing)
-        Image(systemName: settings.vinylArtwork ? "record.circle" : "music.note")
-          .foregroundStyle(.white).font(.system(size: mini ? 11 : 14, weight: .medium))
+      Group {
+        if settings.vinylArtwork {
+          VinylImage(image: Self.previewRecord, active: animate)
+        } else {
+          Self.sampleCover(symbol: "music.note", mini: mini)
+        }
       }
       .frame(width: size, height: size)
       .clipShape(shape)
-      .modifier(RecordRotation(active: settings.vinylArtwork && animate))
       .shadow(color: settings.artworkGlow ? tint.opacity(0.6) : .clear, radius: 4)
     case .wave: Image(systemName: "waveform").font(.system(size: mini ? 12 : 15))
     case .clock:

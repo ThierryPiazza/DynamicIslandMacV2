@@ -50,3 +50,9 @@ swiftc -module-cache-path /tmp/DynamicIslandSwiftCache \
   DynamicIslandV2/Modules/DiskUsage/DiskUsageModel.swift \
   Tests/DiskUsageChecks.swift -o /tmp/dynamicisland-disk-checks
 /tmp/dynamicisland-disk-checks
+
+swiftc -module-cache-path /tmp/DynamicIslandSwiftCache \
+  DynamicIslandV2/Modules/NowPlaying/{PlaybackTimeline,PlaybackStroke,AlbumCover,NowPlayingInfo,ArtworkAccent,ArtworkFetcher}.swift \
+  DynamicIslandV2/Core/NSImage+Resize.swift DynamicIslandV2/System/ZenMediaSnapshot.swift \
+  Tests/PlaybackChecks.swift -o /tmp/dynamicisland-playback-checks
+/tmp/dynamicisland-playback-checks

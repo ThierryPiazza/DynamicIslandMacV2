@@ -306,7 +306,7 @@ struct NotchView: View {
                     .accessibilityHidden(true)
             } else if (expanded || activity == nil) && settings.showsCompactProgress && nowPlaying.info.isActivelyPlaying {
                 NotchProgressIndicator(
-                    nowPlaying: nowPlaying,
+                    timeline: nowPlaying.timeline,
                     color: musicColor,
                     border: settings.dynamicBorder ? artworkPalette : nil,
                     animated: animateDetails,
@@ -368,7 +368,7 @@ struct NotchView: View {
             CompactClock(accent: minutes,
                          horizontal: settings.horizontalClock, mini: mini,
                          animated: settings.flipClock && animateDetails)
-        case .remaining: RemainingTimeIndicator(info: nowPlaying.info)
+        case .remaining: RemainingTimeIndicator(timeline: nowPlaying.timeline)
         case .cpu, .battery, .memory: CompactSystemIndicator(indicator: kind, mini: mini)
         case .wave: compactBarsPill
         }
@@ -560,57 +560,8 @@ class DropHoverNSView: NSView {
 
 // MARK: - Notch perimeter progress indicator
 
-/// Traccia i tre lati del notch (sinistra → basso → destra), riempita in base al progresso.
-struct NotchPerimeterShape: Shape {
-    var bottomRadius: CGFloat
-    var lineWidth: CGFloat
-
-    var animatableData: CGFloat {
-        get { bottomRadius }
-        set { bottomRadius = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        // Lo stroke è centrato sul tracciato: rientra di metà spessore
-        // perché il suo bordo esterno coincida con la sagoma dell'island.
-        let inset = lineWidth / 2
-        let minX = rect.minX + inset
-        let maxX = rect.maxX - inset
-
-        let topY = rect.minY + inset
-        let bottomY = rect.maxY - inset
-
-        let outerRadius = max(0, min(bottomRadius, rect.height / 2, rect.width / 2))
-        let r = max(0, outerRadius - inset)
-
-        var p = Path()
-
-        p.move(to: CGPoint(x: minX, y: topY))
-
-        p.addLine(to: CGPoint(x: minX, y: bottomY - r))
-
-        p.addArc(
-            tangent1End: CGPoint(x: minX, y: bottomY),
-            tangent2End: CGPoint(x: minX + r, y: bottomY),
-            radius: r
-        )
-
-        p.addLine(to: CGPoint(x: maxX - r, y: bottomY))
-
-        p.addArc(
-            tangent1End: CGPoint(x: maxX, y: bottomY),
-            tangent2End: CGPoint(x: maxX, y: bottomY - r),
-            radius: r
-        )
-
-        p.addLine(to: CGPoint(x: maxX, y: topY))
-
-        return p
-    }
-}
-
 struct NotchProgressIndicator: View {
-    let nowPlaying: NowPlayingMonitor
+    @ObservedObject var timeline: PlaybackTimeline
     let color: Color
     let border: ArtworkAccent?
     let animated: Bool
@@ -618,37 +569,12 @@ struct NotchProgressIndicator: View {
     let shapeWidth: CGFloat
     let shapeHeight: CGFloat
 
-    private let lineWidth: CGFloat = 2.5
-
     var body: some View {
-        let path = NotchPerimeterShape(bottomRadius: bottomRadius, lineWidth: lineWidth)
-        ZStack {
-            if let border {
-                FlowingGradient(palette: border, animated: animated)
-                    .mask {
-                        ZStack {
-                            path.stroke(.white.opacity(nowPlaying.info.duration > 0 ? 0.45 : 1), lineWidth: 1.4)
-                            progress(path, tint: .white)
-                        }
-                    }
-            } else {
-                progress(path, tint: color)
-            }
-        }
-        .frame(width: shapeWidth, height: shapeHeight)
-        .clipShape(NotchShape(bottomRadius: bottomRadius))
-    }
-
-    @ViewBuilder
-    private func progress(_ path: NotchPerimeterShape, tint: Color) -> some View {
-        if nowPlaying.info.duration > 0 {
-            TimelineView(.periodic(from: .now, by: 0.5)) { tick in
-                let info = nowPlaying.info
-                let fraction = info.liveElapsed(at: tick.date) / max(info.duration, 0.001)
-                path.trim(from: 0, to: min(1, max(0, fraction)))
-                    .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-                    .shadow(color: tint.opacity(0.65), radius: 3)
-            }
+        if timeline.info.duration > 0 || border != nil {
+            PlaybackStroke(info: timeline.info, color: color, radius: bottomRadius,
+                           border: border, animated: animated)
+                .frame(width: shapeWidth, height: shapeHeight)
+                .clipShape(NotchShape(bottomRadius: bottomRadius))
         }
     }
 }

@@ -26,6 +26,13 @@ struct NowPlayingInfo {
     var hasPlaybackTimeline: Bool { duration > 0 && hasPlaybackPosition }
     var contentIdentity: String { "\(sourceIdentity)|\(title)|\(artist)|\(album)" }
 
+    func hasSamePresentation(as other: Self) -> Bool {
+        contentIdentity == other.contentIdentity && sourceBundleID == other.sourceBundleID &&
+        source == other.source && isPlaying == other.isPlaying &&
+        artwork === other.artwork && artworkURL == other.artworkURL &&
+        canToggle == other.canToggle && canSkip == other.canSkip
+    }
+
     func liveElapsed(at now: Date = Date()) -> Double {
         let delta = isPlaying ? max(0, now.timeIntervalSince(lastFetchDate)) * playbackRate : 0
         let value = max(0, elapsed + delta)

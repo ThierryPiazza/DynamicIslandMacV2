@@ -36,10 +36,11 @@ struct SystemIndicatorLabel: View {
 }
 
 struct RemainingTimeIndicator: View {
-    let info: NowPlayingInfo
+    @ObservedObject var timeline: PlaybackTimeline
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
+            let info = timeline.info
             if info.hasPlaybackTimeline {
                 let remaining = max(0, info.duration - info.liveElapsed(at: context.date))
                 let seconds = Int(min(remaining.rounded(.up), 359999))

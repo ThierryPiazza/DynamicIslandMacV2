@@ -12,7 +12,7 @@ struct NowPlayingView: View {
             artworkView
             VStack(alignment: .leading, spacing: 4) {
                 trackInfo
-                progressBar
+                PlayerProgress(timeline: monitor.timeline, accent: accent)
                 controls
                 if let error = monitor.commandError {
                     Text(error).font(.system(size: 9)).foregroundStyle(.orange).lineLimit(2)
@@ -86,42 +86,6 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: - Progress bar
-
-    @ViewBuilder
-    private var progressBar: some View {
-        if monitor.info.hasPlaybackTimeline {
-            playbackTimeline
-        } else if monitor.info.hasContent {
-            Text("Avanzamento non disponibile")
-                .font(.system(size: 9))
-                .foregroundStyle(.white.opacity(0.4))
-                .help("Il player non comunica la durata o la posizione di riproduzione.")
-        } else {
-            Capsule().fill(Color.white.opacity(0.14)).frame(height: 4)
-        }
-    }
-
-    private var playbackTimeline: some View {
-        // TimelineView fa avanzare la barra ogni secondo invece che a scatti
-        // a ogni poll; da fermo lo schedule è praticamente inerte (il cambio
-        // arriva col re-render quando isPlaying cambia).
-        TimelineView(.periodic(from: .now, by: monitor.info.isPlaying ? 1 : 3600)) { _ in
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.14)).frame(height: 4)
-                    let progress = monitor.info.duration > 0
-                        ? min(1, max(0, CGFloat(monitor.info.liveElapsed() / monitor.info.duration)))
-                        : 0
-                    Capsule()
-                        .fill(accent.opacity(0.9))
-                        .frame(width: geo.size.width * progress, height: 4)
-                }
-            }
-        }
-        .frame(height: 4)
-    }
-
     // MARK: - Controls
 
     private var controls: some View {
@@ -147,5 +111,26 @@ struct NowPlayingView: View {
         .help(systemName == "backward.fill" ? "Brano precedente" : systemName == "forward.fill" ? "Brano successivo" : systemName == "pause.fill" ? "Pausa" : "Riproduci")
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.3)
+    }
+}
+
+private struct PlayerProgress: View {
+    @ObservedObject var timeline: PlaybackTimeline
+    let accent: Color
+
+    var body: some View {
+        let info = timeline.info
+        if info.hasPlaybackTimeline {
+            PlaybackStroke(info: info, color: accent.opacity(0.9))
+                .frame(height: 4)
+                .allowsHitTesting(false)
+        } else if info.hasContent {
+            Text("Avanzamento non disponibile")
+                .font(.system(size: 9))
+                .foregroundStyle(.white.opacity(0.4))
+                .help("Il player non comunica la durata o la posizione di riproduzione.")
+        } else {
+            Capsule().fill(Color.white.opacity(0.14)).frame(height: 4)
+        }
     }
 }

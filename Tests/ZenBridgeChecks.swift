@@ -101,6 +101,46 @@ struct ZenBridgeChecks {
         precondition(process.terminationStatus == 0)
         let state = try JSONDecoder().decode(ZenMediaSnapshot.self, from: Data(contentsOf: directory.appendingPathComponent("snapshot.json")))
         precondition(state.track == nil, "Disconnect did not clear snapshot")
+        // No poll() in this test. Both atomic replacements must arrive well
+        // before the five-second recovery timer, even after a restart.
+        var changes = 0
+        provider.onChange = { received = $0; changes += 1 }
+        provider.start()
+        let file = directory.appendingPathComponent("snapshot.json")
+        func replace(_ position: Double) throws {
+            track.elapsed = position
+            track.sampledAt = Date().timeIntervalSince1970
+            track.sequence += 1
+            try JSONEncoder().encode(ZenMediaSnapshot(version: 1, receivedAt: track.sampledAt, track: track))
+                .write(to: file, options: .atomic)
+        }
+        @MainActor func waitForPosition(_ position: Double?) async throws {
+            for _ in 0..<100 {
+                if received?.elapsed == position { return }
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            preconditionFailure("Missed Zen filesystem event")
+        }
+        try replace(13)
+        try await waitForPosition(13)
+        let count = changes
+        try Data("irrelevant".utf8).write(to: directory.appendingPathComponent("other"))
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(changes == count)
+        try replace(57)
+        try await waitForPosition(57)
+        try FileManager.default.removeItem(at: file)
+        try await waitForPosition(nil)
+        provider.stop()
+        try replace(24)
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(received == nil)
+        provider.start()
+        precondition(received?.elapsed == 24)
+        try replace(25)
+        try await waitForPosition(25)
+        provider.stop()
+        print("PASS: Zen directory events, atomic replacements, deletion, stop and restart.")
         print("Native host → atomic snapshot → app provider → NowPlayingInfo: artwork, zero, seek, pause, resume, rate, live, expiry, disconnect passed")
         print("This test does not exercise Zen or the rendered app UI.")
     }

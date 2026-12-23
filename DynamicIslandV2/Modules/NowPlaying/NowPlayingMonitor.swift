@@ -4,7 +4,8 @@ import MediaRemoteAdapter
 
 @MainActor
 final class NowPlayingMonitor: ObservableObject {
-    @Published var info = NowPlayingInfo()
+    private(set) var info = NowPlayingInfo()
+    let timeline = PlaybackTimeline()
     private(set) var sourceIcon: NSImage?
     @Published private(set) var commandError: String?
     private let bridge = MediaRemoteBridge.shared
@@ -190,8 +191,11 @@ final class NowPlayingMonitor: ObservableObject {
                 ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { NSWorkspace.shared.icon(forFile: $0.path) }
         }
         self.route = route
+        // Do not invalidate the whole island for a seek or a clock heartbeat.
+        if !info.hasSamePresentation(as: next) { objectWillChange.send() }
         info = next
-        if changed { commandError = nil }
+        timeline.sync(next)
+        if changed && commandError != nil { commandError = nil }
         if (changed || artworkChanged), next.hasContent, !next.artworkIsAuthoritative, next.artwork == nil {
             let identity = next.contentIdentity
             let url = next.artworkURL
@@ -227,6 +231,7 @@ final class NowPlayingMonitor: ObservableObject {
                              pageURL: info.pageURL, artworkURL: url) { [weak self] image in
             guard let self, let image, self.info.contentIdentity == identity, self.info.artworkURL == url,
                   !self.info.artworkIsAuthoritative, self.info.artwork == nil else { return }
+            self.objectWillChange.send()
             self.info.artwork = image
         }
     }
