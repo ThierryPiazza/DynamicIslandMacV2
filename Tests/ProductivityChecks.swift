@@ -66,22 +66,33 @@ struct ProductivityChecks {
         wheel.setIntegerValueField(.scrollWheelEventAcceleratedDeltaAxis1, value: 21)
         wheel.setIntegerValueField(.scrollWheelEventRawDeltaAxis2, value: -5)
         let original = values(wheel)
-        MouseWheel.invert(wheel)
+        // AppKit maps Shift+wheel onto the horizontal axis in place.
+        let initial = NSEvent(cgEvent: wheel.copy()!)!
+        precondition(MouseWheel.invert(wheel))
+        let reversed = NSEvent(cgEvent: wheel.copy()!)!
+        precondition(reversed.scrollingDeltaX == -initial.scrollingDeltaX && reversed.scrollingDeltaY == -initial.scrollingDeltaY)
         precondition(values(wheel) == original.map { -$0 } && wheel.flags.contains(.maskShift))
         MouseWheel.invert(wheel)
         precondition(values(wheel) == original)
+        let regular = sample(.line)
+        precondition(MouseWheel.invert(regular))
+        let appEvent = NSEvent(cgEvent: regular)!
+        precondition(appEvent.scrollingDeltaY == -3 && appEvent.scrollingDeltaX == 7)
         let trackpad = sample(.pixel)
         let pixels = values(trackpad)
-        MouseWheel.invert(trackpad)
+        precondition(!MouseWheel.invert(trackpad))
         precondition(values(trackpad) == pixels)
         for phase: CGEventField in [.scrollWheelEventScrollPhase, .scrollWheelEventMomentumPhase,
                                     .scrollWheelEventMomentumOptionPhase] {
             let gesture = sample(.line)
             gesture.setIntegerValueField(phase, value: 1)
             let before = values(gesture)
-            MouseWheel.invert(gesture)
+            precondition(!MouseWheel.invert(gesture))
             precondition(values(gesture) == before)
         }
+        let stationary = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                 wheel1: 0, wheel2: 0, wheel3: 0)!
+        precondition(!MouseWheel.invert(stationary))
         print("PASS: rotellina su entrambi gli assi, precisione, gesti, inerzia e scorrimento continuo.")
     }
 

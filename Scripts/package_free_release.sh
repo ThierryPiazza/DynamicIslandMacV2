@@ -50,7 +50,8 @@ if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)*$ || ! "$build" =~ ^[0-9]+$ ]]; then
 fi
 tag="v$version-build$build"
 if [[ -n "${RELEASE_NOTES_FILE:-}" ]]; then
-  cp "$RELEASE_NOTES_FILE" "$package_dir/Dynamic Island.md"
+  # Sparkle matches release notes to the archive's basename.
+  cp "$RELEASE_NOTES_FILE" "$package_dir/Dynamic-Island.md"
 fi
 "$sparkle_bin/generate_appcast" --account "$account" --maximum-deltas 0 \
   --download-url-prefix "https://github.com/ThierryPiazza/DynamicIslandMacV2/releases/download/$tag/" \

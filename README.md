@@ -35,6 +35,16 @@ Trascina i file nell’isola per aggiungerli e accedervi rapidamente. Puoi aprir
 
 Nelle impostazioni puoi scegliere se conservare gli elementi della shelf tra un avvio e l’altro. I file devono rimanere disponibili nella loro posizione: se vengono spostati o eliminati, il collegamento potrebbe non funzionare.
 
+### Spazio su disco
+
+Apri **Stats → Analizza** oppure **Spazio su disco…** dal menu. Scegli un disco locale o una cartella per vedere quali contenuti occupano più spazio. Il grafico mostra fino a tre livelli alla volta. Puoi esplorare i settori, risalire con il pulsante centrale e mostrare i file nel Finder. La scansione avviene in locale, è annullabile e non modifica i file.
+
+Usa il **Cestino** sulla riga di un elemento o spunta più voci nella stessa cartella. La finestra di conferma mostra i percorsi e lo spazio stimato. I percorsi di sistema, la Libreria personale e le cartelle con errori di lettura sono protetti. Il grafico si aggiorna dopo l’operazione. I file nel Cestino occupano ancora spazio finché non lo svuoti.
+
+Per rimuovere un’app apri **Applicazioni** nell’analizzatore e chiudila prima di procedere. Per una copia registrata univoca e con firma verificata, la ricerca propone soltanto le cartelle dell’utente in `~/Library/Caches` e `~/Library/Logs` con nome identico all’identificativo dell’app. Ogni voce è facoltativa e parte deselezionata. Non vengono cercati documenti, preferenze, dati di Application Support o contenitori condivisi. L’analizzatore non sorveglia le rimozioni eseguite nel Finder.
+
+Il totale stima i blocchi occupati dai file leggibili. I collegamenti simbolici vengono ignorati e i collegamenti fisici allo stesso file sono conteggiati una volta. Permessi, cloni APFS, snapshot e dati di sistema possono causare differenze rispetto allo spazio occupato riportato dal Mac.
+
 ### Esplorazione dei file
 
 Naviga tra le cartelle direttamente dal pannello, cerca i file per nome e aprili con l’applicazione predefinita.

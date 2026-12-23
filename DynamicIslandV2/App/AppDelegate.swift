@@ -18,87 +18,70 @@ private final class ClosableWindow: NSWindow {
     }
 }
 
-class AppDelegate: NSObject, NSApplicationDelegate {
+extension Notification.Name {
+    static let openDiskUsage = Notification.Name("DynamicIsland.openDiskUsage")
+}
+
+class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var windowManager: WindowManager?
-    @MainActor private lazy var mouseScroll = MouseScrollController()
     private var statusItem: NSStatusItem?
-    private var settingsWindow: NSWindow?
-    private var helpWindow: NSWindow?
+    private enum Utility: String {
+        case settings = "Impostazioni"
+        case help = "Guida"
+        case disk = "Spazio su disco"
+    }
+    private var windows: [Utility: NSWindow] = [:]
     private var statsItems: [NSStatusItem] = []
     private var statsSubscriptions = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        NotificationCenter.default.addObserver(self, selector: #selector(openDiskUsage),
+                                               name: .openDiskUsage, object: nil)
         setupMenuBar()
         windowManager = WindowManager()
         windowManager?.show()
-        mouseScroll.start(settings: .shared)
+        MouseScrollController.shared.start(settings: .shared)
         setupStatsMenuBar()
         AppUpdater.shared.start()
     }
 
-    @objc private func openSettings() {
-        if settingsWindow == nil {
-            // styleMask passato all'init: riassegnarlo dopo la creazione ricrea i
-            // bottoni del titolo, che restano inattivi finché la finestra non si muove.
-            let window = ClosableWindow(
-                contentRect: .zero,
-                styleMask: [.titled, .closable],
-                backing: .buffered,
-                defer: false
-            )
-            window.contentViewController = NSHostingController(rootView: SettingsView())
-            window.title = "Dynamic Island — Impostazioni"
+    @MainActor @objc private func openSettings() {
+        present(.settings) { SettingsView() }
+    }
+
+    @MainActor @objc private func openHelp() {
+        present(.help) { HelpView() }
+    }
+
+    @MainActor @objc private func openDiskUsage(_ sender: Any?) {
+        windowManager?.notchState.collapse()
+        present(.disk) { DiskUsageView() }
+    }
+
+    @MainActor private func present<Content: View>(_ utility: Utility, content: () -> Content) {
+        if windows[utility] == nil {
+            var style: NSWindow.StyleMask = [.titled, .closable]
+            if utility == .disk { style.formUnion([.resizable, .miniaturizable]) }
+            let window = ClosableWindow(contentRect: .zero, styleMask: style, backing: .buffered, defer: false)
+            window.contentViewController = NSHostingController(rootView: content())
+            if utility == .disk { window.setContentSize(NSSize(width: 920, height: 580)) }
+            window.title = "Dynamic Island — " + utility.rawValue
             window.isReleasedWhenClosed = false
+            window.delegate = self
             window.center()
-            // Torna ad .accessory quando la finestra viene chiusa
-            NotificationCenter.default.addObserver(
-                forName: NSWindow.willCloseNotification,
-                object: window,
-                queue: .main
-            ) { [weak self] _ in
-                self?.settingsWindow = nil
-                if self?.helpWindow == nil {
-                    NSApp.setActivationPolicy(.accessory)
-                }
-            }
-            settingsWindow = window
+            windows[utility] = window
         }
-        // Serve .regular per portare in primo piano una finestra da un'app accessory
         NSApp.setActivationPolicy(.regular)
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        windows[utility]?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    @objc private func openHelp() {
-        if helpWindow == nil {
-            let window = ClosableWindow(
-                contentRect: .zero,
-                styleMask: [.titled, .closable],
-                backing: .buffered,
-                defer: false
-            )
-            window.contentViewController = NSHostingController(rootView: HelpView())
-            window.title = "Dynamic Island — Guida"
-            window.isReleasedWhenClosed = false
-            window.center()
-            // Torna ad .accessory quando la finestra viene chiusa
-            NotificationCenter.default.addObserver(
-                forName: NSWindow.willCloseNotification,
-                object: window,
-                queue: .main
-            ) { [weak self] _ in
-                self?.helpWindow = nil
-                if self?.settingsWindow == nil {
-                    NSApp.setActivationPolicy(.accessory)
-                }
-            }
-            helpWindow = window
-        }
-        // Serve .regular per portare in primo piano una finestra da un'app accessory
-        NSApp.setActivationPolicy(.regular)
-        helpWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow,
+              let key = windows.first(where: { $0.value === closing })?.key else { return }
+        windows[key] = nil
+        if windows.isEmpty { NSApp.setActivationPolicy(.accessory) }
     }
 
     @MainActor
@@ -113,6 +96,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Dynamic Island", action: nil, keyEquivalent: ""))
         menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Spazio su disco…", action: #selector(openDiskUsage), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Impostazioni…", action: #selector(openSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem(title: "Guida…", action: #selector(openHelp), keyEquivalent: ""))
         let updatesItem = NSMenuItem(

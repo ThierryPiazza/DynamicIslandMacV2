@@ -192,15 +192,7 @@ struct SettingsView: View {
               Toggle("Inverti scorrimento del mouse", isOn: $settings.invertMouseScroll)
               Text("Inverte la rotellina a scatti in tutte le app. Trackpad e scorrimento continuo restano invariati.")
                 .font(.caption).foregroundStyle(.secondary)
-              if settings.invertMouseScroll && settings.mouseScrollUnavailable {
-                Text("Scorrimento invariato. Autorizza Dynamic Island in Privacy e sicurezza → Accessibilità, poi torna qui.")
-                  .font(.caption).foregroundStyle(.orange)
-                Button("Apri Accessibilità…") {
-                  if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                    NSWorkspace.shared.open(url)
-                  }
-                }
-              }
+              if settings.invertMouseScroll { MouseScrollStatusView() }
             }
             Section("Scorciatoie globali") {
               Toggle(isOn: $settings.expansionHotkeyEnabled) {
@@ -232,6 +224,44 @@ struct SettingsView: View {
 
 }
 
+
+private struct MouseScrollStatusView: View {
+  @ObservedObject private var controller = MouseScrollController.shared
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      switch controller.status {
+      case .off:
+        ProgressView("Attivazione…").controlSize(.small)
+      case .needsAccess:
+        Label("Scorrimento invariato. Manca il permesso di Accessibilità.", systemImage: "exclamationmark.triangle")
+          .foregroundStyle(.orange)
+        Text("Autorizza la copia in esecuzione. Se non è in elenco, premi + e seleziona l’app mostrata nel Finder.")
+        HStack {
+          Button("Apri Accessibilità…") { controller.requestAccess() }
+          Button("Mostra app nel Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+          }
+          Button("Riprova") { controller.retry() }
+        }
+        .controlSize(.small)
+      case .unavailable:
+        Label("Accessibilità concessa, ma il filtro di scorrimento non è attivo.", systemImage: "exclamationmark.triangle")
+          .foregroundStyle(.orange)
+        Button("Riprova") { controller.retry() }.controlSize(.small)
+      case .waitingForWheel:
+        Label("Filtro attivo. Gira la rotellina per verificarlo.", systemImage: "computermouse")
+      case .gestureOnly:
+        Label("Filtro attivo. Finora nessuno scatto della rotellina. Lo scorrimento continuo resta invariato.", systemImage: "hand.draw")
+      case .inverted:
+        Label("Rotellina rilevata e direzione invertita.", systemImage: "checkmark.circle.fill")
+          .foregroundStyle(.green)
+      }
+    }
+    .font(.caption)
+    .fixedSize(horizontal: false, vertical: true)
+  }
+}
 
 private struct DisplaySettingsSection: View {
   @ObservedObject var settings: ModuleSettings

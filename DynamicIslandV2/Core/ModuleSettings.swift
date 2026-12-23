@@ -194,7 +194,6 @@ final class ModuleSettings: ObservableObject {
 
     // ── Sistema ──────────────────────────────────────────────────────────────
     @Published var invertMouseScroll = false { didSet { save() } }
-    @Published var mouseScrollUnavailable = false
     @Published var expansionHotkeyEnabled = true { didSet { save() } }
     @Published var visibilityHotkeyEnabled = true { didSet { save() } }
     @Published var unavailableHotkeys: Set<IslandHotkey> = []

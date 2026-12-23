@@ -42,3 +42,11 @@ swiftc -module-cache-path /tmp/DynamicIslandSwiftCache \
   DynamicIslandV2/Modules/NowPlaying/ArtworkFetcher.swift \
   DynamicIslandV2/Core/NSImage+Resize.swift Tests/ArtworkChecks.swift -o /tmp/dynamicisland-artwork-checks
 /tmp/dynamicisland-artwork-checks
+
+swiftc -module-cache-path /tmp/DynamicIslandSwiftCache \
+  DynamicIslandV2/Modules/DiskUsage/DiskScanner.swift \
+  DynamicIslandV2/Modules/DiskUsage/DiskMap.swift \
+  DynamicIslandV2/Modules/DiskUsage/DiskTrash.swift \
+  DynamicIslandV2/Modules/DiskUsage/DiskUsageModel.swift \
+  Tests/DiskUsageChecks.swift -o /tmp/dynamicisland-disk-checks
+/tmp/dynamicisland-disk-checks

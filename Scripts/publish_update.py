@@ -57,7 +57,9 @@ def main():
         if not json.loads(existing.stdout)["isDraft"]:
             raise SystemExit("Questa versione è già pubblicata: crea una nuova build.")
     else:
-        notes = directory / "Dynamic Island.md"
+        notes = directory / "Dynamic-Island.md"
+        if not notes.exists():
+            notes = directory / "Dynamic Island.md"
         if not notes.exists():
             notes = directory / "release-notes.md"
             notes.write_text(f"Dynamic Island {manifest['version']} (build {manifest['build']}).\n\n"

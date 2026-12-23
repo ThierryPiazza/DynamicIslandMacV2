@@ -48,8 +48,18 @@ struct SystemStatsView: View {
                 Label(SystemStatsSnapshot.rate(stats.upload), systemImage: "arrow.up")
             }
             HStack {
-                Label(stats.diskFree.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) + " liberi" } ?? "—",
-                      systemImage: "internaldrive")
+                Button {
+                    NotificationCenter.default.post(name: .openDiskUsage, object: nil)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "internaldrive")
+                        Text(stats.diskFree.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) + " liberi" } ?? "Disco")
+                        Text("Analizza").foregroundStyle(.cyan)
+                        Image(systemName: "arrow.up.forward").font(.caption2).foregroundStyle(.cyan)
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Analizza lo spazio su disco")
                 Spacer()
                 Label(stats.battery == nil ? "Rete elettrica" : SystemStatsSnapshot.percent(stats.battery),
                       systemImage: stats.charging ? "battery.100.bolt" : stats.battery == nil ? "powerplug" : "battery.100")

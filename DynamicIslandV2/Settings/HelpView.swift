@@ -22,6 +22,9 @@ struct HelpView: View {
                 helpItem(icon: "chart.xyaxis.line", title: "Stats",
                          text: "I grafici mostrano CPU e RAM per un massimo di due minuti. La classifica confronta i processi principali delle app con interfaccia. Il 100% corrisponde a un core. I processi secondari, come quelli delle schede del browser, sono esclusi.")
 
+                helpItem(icon: "chart.pie.fill", title: "Spazio su disco",
+                         text: "Apri Analizza in Stats o Spazio su disco dal menu. Scegli un disco o una cartella. Gli anelli mostrano fino a tre livelli e l’elenco ordina i contenuti per spazio occupato. Clicca su una cartella per esplorarla, sul centro per risalire o su un file per mostrarlo nel Finder. Seleziona uno o più elementi e controlla i percorsi prima di spostarli nel Cestino. Per le app puoi includere singolarmente cache e registri verificati. Lo spazio si libera dopo lo svuotamento del Cestino.")
+
                 helpItem(icon: "tray.full", title: "Shelf",
                          text: "Una mensola per i file: trascinali sul notch, poi trascinali fuori dove ti servono. Con il tasto destro puoi rinominare il file originale, copiare il percorso, creare uno ZIP o salvare una copia PNG ridimensionata (512, 1024 o 1920 px di lato massimo). ZIP e immagini vengono aggiunti alla Shelf e salvati nella cartella di output; gli originali non vengono sovrascritti.")
 
