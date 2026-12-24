@@ -40,6 +40,12 @@ struct HelpView: View {
                 helpItem(icon: "arrow.triangle.2.circlepath", title: "FileHub",
                          text: "Trascina un file sul notch per convertirlo in altri formati o rimuovere lo sfondo dalle immagini. I risultati vengono salvati nella cartella di output scelta nelle impostazioni.")
 
+                helpItem(icon: "cup.and.saucer", title: "Mac sveglio",
+                         text: "Scegli un timer o Fino allo stop. Se disattivi Mantieni lo schermo acceso, puoi anche spegnere subito lo schermo dopo l’avvio. La sessione continua con l’Island chiusa. Puoi terminarla dalla scheda o dal menu dell’app. Lo stop manuale e la chiusura del coperchio restano disponibili.")
+
+                helpItem(icon: "arrow.down.circle", title: "Download",
+                         text: "La barra bianca mostra i download nella cartella Download, anche senza musica. Se il totale è sconosciuto, vedrai un segmento in movimento e, senza musica, la dimensione ricevuta. Al termine torna la barra precedente. Puoi disattivarla in Impostazioni → File e Shelf.")
+
                 helpItem(icon: "timer", title: "Timer e attività compatte",
                          text: "Avvia un timer da 5, 15 o 25 minuti, oppure scegli la durata. Pomodoro alterna lavoro di 25 minuti e pause di 5 minuti; ogni quattro sessioni la pausa dura 15 minuti. Alla fine di ogni fase senti un suono e vedi un avviso nella Island. Premi il pulsante per iniziare la fase successiva; pausa e ripresa conservano il tempo rimanente. La barra mostra il tempo trascorso, anche lungo il bordo del notch chiuso. A notch chiuso, i lati mostrano l’attività in corso: operazioni FileHub, file aggiunti alla shelf e timer. Clicca sull’attività per aprirla. Gli esiti compaiono per pochi secondi, poi torna l’attività precedente o la musica. Puoi disabilitarli nelle impostazioni.")
 

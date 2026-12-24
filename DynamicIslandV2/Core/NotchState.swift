@@ -10,6 +10,7 @@ enum ExpandedTab: Int, CaseIterable {
     case timer = 5
     case files = 7
     case stats = 8
+    case awake = 9
 
     var icon: String {
         switch self {
@@ -20,6 +21,7 @@ enum ExpandedTab: Int, CaseIterable {
         case .timer: return "timer"
         case .files: return "folder"
         case .stats: return "chart.xyaxis.line"
+        case .awake: return "cup.and.saucer"
         }
     }
 
@@ -32,6 +34,7 @@ enum ExpandedTab: Int, CaseIterable {
         case .timer: return "Timer"
         case .files: return "File"
         case .stats: return "Stats"
+        case .awake: return "Mac sveglio"
         }
     }
 }
@@ -79,6 +82,7 @@ class NotchState: ObservableObject {
     private let destinationExtraHeight: CGFloat = 180
 
     var expandedContentHeight: CGFloat {
+        if displayState == .expanded(tab: .awake) { return expandedPaddingBottom + 106 }
         if displayState == .expanded(tab: .stats) { return expandedPaddingBottom + 170 }
         let shelfExpanded = displayState == .expanded(tab: .shelf) && (isChoosingShelfDestination || isShowingShelfActions)
         return expandedPaddingBottom + (displayState == .expanded(tab: .files) || shelfExpanded ? destinationExtraHeight : 0)

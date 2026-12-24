@@ -42,6 +42,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         windowManager = WindowManager()
         windowManager?.show()
         MouseScrollController.shared.start(settings: .shared)
+        DownloadMonitor.shared.restart()
         setupStatsMenuBar()
         AppUpdater.shared.start()
     }
@@ -49,6 +50,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @MainActor @objc private func openSettings() {
         present(.settings) { SettingsView() }
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AwakeController.shared.stop()
+        DownloadMonitor.shared.stop()
+    }
+
+    @MainActor @objc private func stopAwake() { AwakeController.shared.stop() }
 
     @MainActor @objc private func openHelp() {
         present(.help) { HelpView() }
@@ -96,6 +104,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Dynamic Island", action: nil, keyEquivalent: ""))
         menu.addItem(.separator())
+        let stop = NSMenuItem(title: "Termina Mac sveglio", action: #selector(stopAwake), keyEquivalent: "")
+        stop.target = self
+        menu.addItem(stop)
+        AwakeController.shared.$session.sink { [weak stop] session in
+            stop?.isHidden = session == nil
+        }.store(in: &statsSubscriptions)
         menu.addItem(NSMenuItem(title: "Spazio su disco…", action: #selector(openDiskUsage), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Impostazioni…", action: #selector(openSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem(title: "Guida…", action: #selector(openHelp), keyEquivalent: ""))

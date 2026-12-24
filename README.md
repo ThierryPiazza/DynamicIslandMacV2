@@ -35,6 +35,16 @@ Trascina i file nell’isola per aggiungerli e accedervi rapidamente. Puoi aprir
 
 Nelle impostazioni puoi scegliere se conservare gli elementi della shelf tra un avvio e l’altro. I file devono rimanere disponibili nella loro posizione: se vengono spostati o eliminati, il collegamento potrebbe non funzionare.
 
+### Mac sveglio
+
+Nella scheda con la tazza scegli un timer da 1 minuto a 24 ore oppure **Fino allo stop**. Puoi tenere acceso anche il display, lasciarlo spegnere normalmente o premere **Spegni schermo ora** durante una sessione con il display libero di spegnersi. La sessione continua cambiando scheda e finisce con **Stop**, dal menu dell’app, alla scadenza o uscendo dall’app. Agisce sullo stop per inattività. La chiusura del coperchio e lo stop manuale restano gestiti da macOS.
+
+### Barra dei download
+
+In **Impostazioni → File e Shelf** puoi disattivare la barra bianca. Durante i trasferimenti nella cartella Download prende il posto della barra musicale o del timer. Quando tutte le dimensioni sono note, il progresso complessivo è calcolato sui byte trasferiti. In assenza del totale compare un segmento mobile, tratteggiato con le animazioni ridotte. Senza musica le viste laterali mostrano una freccia e la percentuale o i byte ricevuti.
+
+Il monitor usa gli aggiornamenti pubblicati a macOS. Se autorizzi l’accesso alla cartella Download, riconosce anche i file parziali recenti .part, .crdownload e .download. Per questi file stima l’attività dall’ultima modifica, quindi una pausa può restare visibile per circa 12 secondi. Non aggiunge i file alla Shelf.
+
 ### Spazio su disco
 
 Apri **Stats → Analizza** oppure **Spazio su disco…** dal menu. Scegli un disco locale o una cartella per vedere quali contenuti occupano più spazio. Il grafico mostra fino a tre livelli alla volta. Puoi esplorare i settori, risalire con il pulsante centrale e mostrare i file nel Finder. La scansione avviene in locale, è annullabile e non modifica i file.

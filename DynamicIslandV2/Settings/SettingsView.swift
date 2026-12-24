@@ -151,6 +151,7 @@ struct SettingsView: View {
 
           // ── FileHub ──────────────────────────────────────────────────────
           if selection == .files {
+            DownloadSettings()
             Section("File e Shelf") {
               Toggle(
                 "Ricorda i file della Shelf al riavvio", isOn: $settings.shelfPersistenceEnabled)
@@ -294,6 +295,22 @@ private struct DisplaySettingsSection: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
       screens = NSScreen.screens
+    }
+  }
+}
+
+private struct DownloadSettings: View {
+  @ObservedObject private var monitor = DownloadMonitor.shared
+
+  var body: some View {
+    Section("Download") {
+      Toggle("Mostra l’avanzamento sull’Island", isOn: $monitor.enabled)
+      Text("La barra bianca sostituisce quella musicale per i trasferimenti nella cartella Download. Se il totale è sconosciuto, il segmento indica l’attività.")
+        .font(.caption).foregroundStyle(.secondary)
+      if let warning = monitor.errorMessage {
+        Text(warning).font(.caption).foregroundStyle(.orange)
+        Button("Riprova") { monitor.restart() }
+      }
     }
   }
 }

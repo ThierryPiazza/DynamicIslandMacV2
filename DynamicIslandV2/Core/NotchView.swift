@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 private enum NotchDesign {
@@ -28,6 +29,7 @@ struct NotchView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var artworkPalette: ArtworkAccent?
     @State private var isHovering = false
+    @State private var downloading = false
 
     private var musicColor: Color {
         settings.dynamicAccent && nowPlaying.info.hasContent ? artworkPalette?.primary ?? settings.accentColor : settings.accentColor
@@ -100,6 +102,9 @@ struct NotchView: View {
         .ignoresSafeArea(.all)
         .environment(\.colorScheme, .dark)
         .transaction { if reduceMotion || settings.reduceAnimations { $0.animation = nil; $0.disablesAnimations = true } }
+        .onReceive(DownloadMonitor.shared.$state.map { $0 != nil }.removeDuplicates()) {
+            if downloading != $0 { downloading = $0 }
+        }
         .task(id: artworkKey) {
             artworkPalette = nil
             guard artworkKey != nil,
@@ -220,7 +225,9 @@ struct NotchView: View {
         let left = settings.visibleIndicator(settings.leftIndicator, playing: playing)
         let right = settings.visibleIndicator(settings.rightIndicator, playing: playing)
         let peeking = settings.compactTitle && peekTitle != nil && playing && settings.showsCompactMusic
-        let sideWidth = activity != nil ? compactPaddingH : max(
+        let showDownload = downloading && settings.showsCompactProgress
+        let downloadSides = showDownload && !playing && activity == nil && settings.compactSideViewsEnabled
+        let sideWidth = downloadSides ? CGFloat(mini ? 42 : 56) : activity != nil ? compactPaddingH : max(
             left.sideWidth(mini: mini, horizontalClock: settings.horizontalClock),
             right.sideWidth(mini: mini, horizontalClock: settings.horizontalClock))
         // On displays without a camera cutout the gap can shrink as well.
@@ -265,8 +272,12 @@ struct NotchView: View {
                 .transition(contentTransition)
             } else if sideWidth > 0 || peeking {
                 HStack(spacing: 0) {
-                    indicator(left)
-                        .frame(width: max(0, sideWidth - islandInset))
+                    Group {
+                        if downloadSides {
+                            Image(systemName: "arrow.down.circle.fill").foregroundStyle(.white)
+                        } else { indicator(left) }
+                    }
+                    .frame(width: max(0, sideWidth - islandInset))
                     if peeking, let title = peekTitle {
                         Text(title)
                             .font(.system(size: 11, weight: .semibold))
@@ -279,8 +290,11 @@ struct NotchView: View {
                     } else {
                         Spacer(minLength: 0)
                     }
-                    indicator(right)
-                        .frame(width: max(0, sideWidth - islandInset))
+                    Group {
+                        if downloadSides { DownloadLabel() }
+                        else { indicator(right) }
+                    }
+                    .frame(width: max(0, sideWidth - islandInset))
                 }
                 .foregroundStyle(playing ? musicColor : settings.accentColor)
                 .frame(height: stripHeight)
@@ -296,7 +310,12 @@ struct NotchView: View {
         .frame(width: shapeW, height: shapeH, alignment: .top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) {
-            if progressActivity?.destination == .timer {
+            if showDownload {
+                DownloadIndicator(radius: progressRadius, animated: animateDetails)
+                    .frame(width: progressW, height: progressH)
+                    .offset(x: progressRightExtension / 2)
+                    .allowsHitTesting(false)
+            } else if progressActivity?.destination == .timer {
                 NotchPerimeterShape(bottomRadius: progressRadius, lineWidth: 2.5)
                     .trim(from: 0, to: activities.timerProgress)
                     .stroke(settings.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
@@ -415,7 +434,7 @@ struct NotchView: View {
     @Namespace private var tabIndicatorNS
 
     private func tabBar(active: ExpandedTab) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: settings.visibleTabs.count > 7 ? 8 : 12) {
             ForEach(settings.visibleTabs, id: \.rawValue) { tab in
                 tabButton(tab, icon: tab.icon, active: active)
             }
@@ -472,6 +491,8 @@ struct NotchView: View {
             ActivityTimerView(activities: activities)
         case .stats:
             SystemStatsView()
+        case .awake:
+            AwakeView(accent: settings.accentColor)
         case .files:
             FileBrowserView(notchState: notchState, shelf: shelf)
         }
