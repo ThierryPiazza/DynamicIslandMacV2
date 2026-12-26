@@ -22,6 +22,7 @@ struct NotchView: View {
     let clipboard: ClipboardMonitor
     let notes: NotesStore
     @ObservedObject var activities: CompactActivityController
+    @ObservedObject private var awake = AwakeController.shared
     @ObservedObject private var settings = ModuleSettings.shared
 
     // Hover sopra il notch chiuso
@@ -192,7 +193,7 @@ struct NotchView: View {
     }
 
     private func openCompactContent() {
-        if compactActivity != nil { activities.openCurrent(in: notchState) }
+        if awake.session == nil, compactActivity != nil { activities.openCurrent(in: notchState) }
         else { notchState.expand() }
     }
 
@@ -218,17 +219,18 @@ struct NotchView: View {
     private func islandShape(proxySize: CGSize) -> some View {
         let expanded = notchState.displayState.isExpanded
         let progressActivity = compactActivity
-        let activity = expanded ? nil : progressActivity
+        let isAwake = awake.session != nil
+        let activity = expanded || isAwake ? nil : progressActivity
         let bottomRadius = expanded ? NotchDesign.expandedRadius : NotchDesign.compactRadius
         let playing = nowPlaying.info.isActivelyPlaying && !expanded && activity == nil
         let mini = settings.miniIsland
         let left = settings.visibleIndicator(settings.leftIndicator, playing: playing)
-        let right = settings.visibleIndicator(settings.rightIndicator, playing: playing)
+        let right = isAwake ? awakeRightIndicator : settings.visibleIndicator(settings.rightIndicator, playing: playing)
         let peeking = settings.compactTitle && peekTitle != nil && playing && settings.showsCompactMusic
         let showDownload = downloading && settings.showsCompactProgress
-        let downloadSides = showDownload && !playing && activity == nil && settings.compactSideViewsEnabled
+        let downloadSides = !isAwake && showDownload && !playing && activity == nil && settings.compactSideViewsEnabled
         let sideWidth = downloadSides ? CGFloat(mini ? 42 : 56) : activity != nil ? compactPaddingH : max(
-            left.sideWidth(mini: mini, horizontalClock: settings.horizontalClock),
+            isAwake ? (mini ? 32 : compactPaddingH) : left.sideWidth(mini: mini, horizontalClock: settings.horizontalClock),
             right.sideWidth(mini: mini, horizontalClock: settings.horizontalClock))
         // On displays without a camera cutout the gap can shrink as well.
         let narrow = mini && !currentGeometry.hasPhysicalNotch && !peeking && activity == nil
@@ -273,7 +275,8 @@ struct NotchView: View {
             } else if sideWidth > 0 || peeking {
                 HStack(spacing: 0) {
                     Group {
-                        if downloadSides {
+                        if isAwake { awakeCup }
+                        else if downloadSides {
                             Image(systemName: "arrow.down.circle.fill").foregroundStyle(.white)
                         } else { indicator(left) }
                     }
@@ -409,11 +412,33 @@ struct NotchView: View {
         .background(Capsule().fill(Color.black))
     }
 
+    private var awakeRightIndicator: CompactIndicator {
+        let right = settings.rightIndicator
+        return right.requiresPlayback && !nowPlaying.info.isActivelyPlaying ? .off : right
+    }
+
+    private var awakeCup: some View {
+        Image(systemName: "cup.and.saucer.fill")
+            .font(.system(size: settings.miniIsland ? 13 : 16, weight: .medium))
+            .foregroundStyle(settings.accentColor)
+            .accessibilityLabel("Mac sveglio attivo")
+    }
+
     // MARK: - Content (expanded / HUD only)
 
     private func expandedContent(tab: ExpandedTab) -> some View {
         VStack(spacing: 0) {
-            Spacer().frame(height: currentGeometry.frame.height)
+            Spacer().frame(maxWidth: .infinity).frame(height: currentGeometry.frame.height)
+                .overlay {
+                    if awake.session != nil {
+                        HStack(spacing: 0) {
+                            awakeCup.frame(maxWidth: .infinity)
+                            Color.clear.frame(width: currentGeometry.frame.width)
+                            indicator(awakeRightIndicator).frame(maxWidth: .infinity)
+                        }
+                        .foregroundStyle(nowPlaying.info.isActivelyPlaying ? musicColor : settings.accentColor)
+                    }
+                }
             if settings.showTabBar {
                 tabBar(active: tab)
                     .padding(.top, 6)
